@@ -666,7 +666,7 @@ export function createC64CyberRun(): Song {
   };
 }
 
-/** 6. Blank Canvas — Clean starter song in C Pentatonic Major (impossible to miss!) */
+/** 6. Blank Canvas — Clean starter song in C major. */
 export function createBlankSong(): Song {
   const channels = createDefaultChannels();
   return {
@@ -676,7 +676,7 @@ export function createBlankSong(): Song {
     bpm: 128,
     swing: 0,
     rootNote: 0, // C
-    scale: "pentMaj",
+    scale: "major",
     channels,
     patterns: padPatterns([createEmptyPattern(0, "Main A")], 6),
     order: [0],
@@ -723,7 +723,7 @@ export const SONG_PRESETS: readonly SongPreset[] = [
   },
   {
     id: "blank",
-    label: "Blank Canvas · NES 2A03 (C Pent Maj, 128 BPM)",
+    label: "Blank Canvas · NES 2A03 (C Maj, 128 BPM)",
     description: "Empty score ready for handwritten pen composition!",
     create: createBlankSong,
   },

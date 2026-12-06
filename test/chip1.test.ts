@@ -135,6 +135,12 @@ describe("Music Theory, Notation & MML", () => {
     assert.ok(tokens.some((t) => t.text.includes("↗")));
   });
 
+  it("starts Blank Canvas in C major", () => {
+    const song = createBlankSong();
+    assert.equal(song.rootNote, 0);
+    assert.equal(song.scale, "major");
+  });
+
   it("loads all 6 multi-chip presets", () => {
     assert.equal(SONG_PRESETS.length, 6);
     for (const song of [
