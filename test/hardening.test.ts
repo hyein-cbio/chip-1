@@ -1,0 +1,614 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, it } from "node:test";
+import { pathToFileURL } from "node:url";
+import { createTestApp } from "tui";
+import { foldMidiToChipRange, getChipPitchRange } from "../src/audio/chips.ts";
+import { AudioEngine } from "../src/audio/engine.ts";
+import { ChipSynth, SAMPLE_RATE } from "../src/audio/synth.ts";
+import { renderSongToPcm, renderSongToPcmWithChip } from "../src/audio/wav.ts";
+import { buildQuantizedScore } from "../src/export/scoreModel.ts";
+import { buildWebScoreHtml } from "../src/export/webScore.ts";
+import { channelToMml, parseMmlToNotes } from "../src/model/notation.ts";
+import { createBlankSong, createOverworldQuest } from "../src/model/presets.ts";
+import { listSavedSongs, loadSongFromFile, saveSongToFile, slugifyTitle } from "../src/model/project.ts";
+import { flattenChannelNotes, RhythmOverflowError, stampRhythmOnEvent } from "../src/model/rhythmPass.ts";
+import { normalizeSong, SongFormatError } from "../src/model/songSchema.ts";
+import {
+  type ChipEngineId,
+  createDefaultChannels,
+  createEmptyPattern,
+  isChipEngineId,
+  type Note,
+  type Song,
+} from "../src/model/types.ts";
+import { createChip1App } from "../src/ui/app.ts";
+
+function tmpDir(prefix: string): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+async function waitFor(check: () => boolean, timeoutMs = 4000): Promise<boolean> {
+  const deadline = performance.now() + timeoutMs;
+  while (performance.now() < deadline) {
+    if (check()) return true;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  return check();
+}
+
+function emptySong(patterns = 2): Song {
+  return {
+    version: 1,
+    title: "Test",
+    chip: "dsp",
+    bpm: 120,
+    swing: 0,
+    rootNote: 0,
+    scale: "major",
+    channels: createDefaultChannels(),
+    patterns: Array.from({ length: patterns }, (_, i) => createEmptyPattern(i)),
+    order: Array.from({ length: patterns }, (_, i) => i),
+  };
+}
+
+function peak(pcm: Int16Array, fromFrame: number, toFrame: number, channel?: 0 | 1): number {
+  let p = 0;
+  for (let f = fromFrame; f < toFrame; f++) {
+    for (const c of channel === undefined ? [0, 1] : [channel]) {
+      p = Math.max(p, Math.abs(pcm[f * 2 + c] ?? 0));
+    }
+  }
+  return p;
+}
+
+describe("Untrusted song files", () => {
+  it("normalizes and clamps hostile .chip.json content instead of trusting it", () => {
+    const raw = JSON.parse(`{
+      "version": 1,
+      "title": "\\u001b]52;c;cHduZWQ=\\u0007Evil\\u202eTitle",
+      "chip": "constructor",
+      "bpm": "<img src=x>",
+      "swing": 9,
+      "rootNote": 13.6,
+      "scale": "__proto__",
+      "__proto__": { "polluted": true },
+      "channels": [{ "name": "<b>x</b>", "volume": 7, "pan": -9, "style": "toString", "color": "red" }],
+      "patterns": [{
+        "steps": 1000000,
+        "notes": [[
+          { "step": 0, "pitch": 1e999, "length": 2, "velocity": 1 },
+          { "step": 2, "pitch": 1e20, "length": 2, "velocity": 1 },
+          { "step": 4.4, "pitch": 60, "length": 999, "velocity": 5 },
+          { "step": 99, "pitch": 60, "length": 1, "velocity": 1 },
+          "junk"
+        ], [], [], [{ "step": 1, "pitch": 42, "length": 1, "velocity": 1 }]]
+      }],
+      "order": [0, 5, -1, "1", 0.5]
+    }`);
+    const song = normalizeSong(raw);
+    assert.equal(song.title, "]52;c;cHduZWQ=EvilTitle");
+    assert.equal(song.chip, "nes");
+    assert.equal(song.bpm, 120);
+    assert.equal(song.swing, 0.35);
+    assert.equal(song.rootNote, 2);
+    assert.equal(song.scale, "major");
+    assert.equal(Object.hasOwn(song, "polluted"), false);
+    assert.equal(song.channels.length, 4);
+    assert.equal(song.channels[0].volume, 1);
+    assert.equal(song.channels[0].pan, -1);
+    assert.equal(song.channels[0].style, "lead");
+    assert.equal(song.channels[0].color, createDefaultChannels()[0].color);
+    assert.equal(song.patterns[0].steps, 16);
+    assert.deepEqual(song.patterns[0].notes[0], [{ step: 4, pitch: 60, length: 64, velocity: 1 }]);
+    assert.deepEqual(song.patterns[0].notes[3], []);
+    assert.deepEqual(song.order, [0]);
+
+    assert.throws(() => normalizeSong({ version: 2, patterns: [{}], channels: [] }), SongFormatError);
+    assert.throws(() => normalizeSong({ version: 1, patterns: [], channels: [] }), SongFormatError);
+    assert.equal(isChipEngineId("constructor"), false);
+    assert.equal(isChipEngineId("sid"), true);
+  });
+
+  it("folds any pitch, including Infinity and huge values, into the chip range without looping", () => {
+    const chipsUrl = pathToFileURL(path.resolve(import.meta.dirname, "../src/audio/chips.ts")).href;
+    const probe = `
+      import { foldMidiToChipRange, getChipPitchRange } from ${JSON.stringify(chipsUrl)};
+      const bad = [];
+      for (const chip of ["nes", "gameboy", "ym2413", "sid", "ym2612", "dsp"]) {
+        for (const ch of [0, 1, 2]) {
+          const [min, max] = getChipPitchRange(chip, ch);
+          for (const midi of [Infinity, -Infinity, NaN, 1e20, -1e20, 1e300]) {
+            const folded = foldMidiToChipRange(chip, ch, midi);
+            if (!(folded >= min && folded <= max)) bad.push(chip + " ch" + ch + " " + midi + " -> " + folded);
+          }
+        }
+      }
+      process.stdout.write(JSON.stringify(bad));
+    `;
+    const run = spawnSync(process.execPath, ["--input-type=module", "-e", probe], {
+      encoding: "utf8",
+      timeout: 15000,
+    });
+    assert.equal(run.signal, null, "foldMidiToChipRange must not loop forever on hostile pitches");
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(JSON.parse(run.stdout), []);
+
+    for (const chipId of ["nes", "gameboy", "ym2413", "sid", "ym2612", "dsp"] as ChipEngineId[]) {
+      for (const ch of [0, 1, 2] as const) {
+        const [min, max] = getChipPitchRange(chipId, ch);
+        for (const midi of [0, 60, 127, 60 + 12 * 1000]) {
+          const folded = foldMidiToChipRange(chipId, ch, midi);
+          assert.ok(folded >= min && folded <= max, `${chipId} ch${ch} ${midi} -> ${folded}`);
+          assert.equal(folded % 12, midi % 12, "folding keeps the pitch class");
+        }
+      }
+    }
+  });
+
+  it("loads a file with huge pitch values and renders it quickly", async () => {
+    const dir = tmpDir("chip1-hostile-");
+    try {
+      const file = path.join(dir, "hang.chip.json");
+      const song = createBlankSong();
+      song.patterns[0].notes[0].push({ step: 0, pitch: 60, length: 2, velocity: 1 });
+      fs.writeFileSync(file, JSON.stringify(song).replace('"pitch":60', '"pitch":1e999'));
+      const loaded = loadSongFromFile(file);
+      assert.equal(loaded.patterns[0].notes[0].length, 0);
+      const started = performance.now();
+      await renderSongToPcmWithChip(loaded, { mode: "pattern", patternIndex: 0 });
+      assert.ok(performance.now() - started < 5000);
+
+      fs.writeFileSync(file, "{ not json");
+      assert.throws(() => loadSongFromFile(file), SongFormatError);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Web Score export security", () => {
+  it("escapes every song string and pins scripts with a CSP hash", () => {
+    const song = createOverworldQuest();
+    song.title = 'Hi</script ><img src=x onerror="alert(1)"><script>';
+    song.channels[0].name = '<img src=x onerror="alert(2)">';
+    song.patterns[0].name = "</SCRIPT/><svg onload=alert(3)>";
+    (song as unknown as { bpm: unknown }).bpm = '<img src=x onerror="alert(4)">';
+    const html = buildWebScoreHtml(buildQuantizedScore(song), { audioDataUri: "javascript:alert(5)" });
+
+    assert.ok(!/<\/script[\s/>]/i.test(html.replace(/<\/script>\n<script>/g, "").replace(/<\/script>\n<\/body>/, "")));
+    assert.ok(!html.includes("<img src=x"));
+    assert.ok(!html.includes("<svg onload"));
+    assert.ok(!html.includes("javascript:alert"));
+    assert.ok(!html.includes("innerHTML = '<span"));
+    assert.ok(html.includes("TEMPO: <strong>♩ = 120 BPM</strong>"));
+
+    const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html)?.[1];
+    assert.ok(csp?.includes("default-src 'none'"));
+    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    assert.equal(scripts.length, 2);
+    for (const body of scripts) {
+      const hash = createHash("sha256").update(body, "utf8").digest("base64");
+      assert.ok(csp?.includes(`'sha256-${hash}'`), "every inline script must be allowed by hash");
+    }
+  });
+
+  it("coerces numeric fields in the HTML template even if the score model is bypassed", () => {
+    const score = {
+      ...buildQuantizedScore(createOverworldQuest()),
+      bpm: '<img src=x onerror="alert(1)">',
+      totalBars: "<b>bars</b>",
+    } as unknown as ReturnType<typeof buildQuantizedScore>;
+    const html = buildWebScoreHtml(score, { audioDataUri: null });
+    assert.ok(!html.includes("<img src=x"));
+    assert.ok(!html.includes("<b>bars</b>"));
+    assert.ok(html.includes("TEMPO: <strong>♩ = 120 BPM</strong>"));
+    assert.ok(html.includes("BARS: <strong>0</strong>"));
+  });
+});
+
+describe("Audio export", () => {
+  it("does not replay the first downbeat after the song ends", async () => {
+    const song = emptySong(2);
+    song.patterns[0].notes[3].push({ step: 0, pitch: 7, length: 1, velocity: 1 });
+    const songEnd = Math.round(2 * 16 * (60 / 120 / 4) * SAMPLE_RATE);
+    for (const chip of ["dsp", "nes"] as const) {
+      song.chip = chip;
+      const pcm = chip === "dsp" ? renderSongToPcm(song) : await renderSongToPcmWithChip(song);
+      assert.ok(peak(pcm, 0, SAMPLE_RATE / 4) > 1000, `${chip} downbeat should be audible`);
+      assert.equal(peak(pcm, songEnd, pcm.length / 2), 0, `${chip} tail must be silent`);
+    }
+  });
+
+  it("keeps the event loop responsive while rendering with a chip", async () => {
+    const song = createOverworldQuest();
+    song.order = Array.from({ length: 16 }, (_, i) => i % 4);
+    await renderSongToPcmWithChip(createBlankSong(), { mode: "pattern" });
+    let maxGap = 0;
+    let last = performance.now();
+    const timer = setInterval(() => {
+      const now = performance.now();
+      maxGap = Math.max(maxGap, now - last);
+      last = now;
+    }, 2);
+    try {
+      await renderSongToPcmWithChip(song);
+      await new Promise((r) => setTimeout(r, 20));
+    } finally {
+      clearInterval(timer);
+    }
+    assert.ok(maxGap < 100, `event loop blocked for ${maxGap.toFixed(0)}ms`);
+  });
+
+  it("applies channel pan on Game Boy and channel volume on SID / YM2612", async () => {
+    const level = async (chip: ChipEngineId, mutate: (s: Song) => void, channel?: 0 | 1) => {
+      const song = emptySong(1);
+      song.chip = chip;
+      song.patterns[0].notes[0].push({ step: 0, pitch: 64, length: 16, velocity: 1 });
+      mutate(song);
+      const synth = new ChipSynth(song);
+      try {
+        await synth.setChipEngine(chip);
+        synth.setPlayMode("pattern");
+        synth.start(true);
+        const pcm = new Int16Array(8192 * 2);
+        synth.renderBlock(pcm, 8192);
+        return peak(pcm, 2048, 8192, channel);
+      } finally {
+        synth.dispose();
+      }
+    };
+    const leftOnly = (s: Song) => {
+      s.channels[0].pan = -1;
+    };
+    assert.ok((await level("gameboy", leftOnly, 0)) > 1000);
+    assert.equal(await level("gameboy", leftOnly, 1), 0);
+    for (const chip of ["sid", "ym2612"] as const) {
+      const loud = await level(chip, (s) => (s.channels[0].volume = 1));
+      const quiet = await level(chip, (s) => (s.channels[0].volume = 0.15));
+      assert.ok(quiet < loud * 0.6, `${chip}: volume 0.15 (${quiet}) should be well below 1.0 (${loud})`);
+    }
+  });
+});
+
+describe("MML round trip", () => {
+  it("serializes any monophonic bar losslessly, including ties, odd lengths and extreme octaves", () => {
+    const cases: Omit<Note, "velocity">[][] = [
+      [{ step: 0, pitch: 72, length: 5 }, { step: 7, pitch: 74, length: 2 }, { step: 10, pitch: 76, length: 6 }],
+      [{ step: 1, pitch: 120, length: 7 }, { step: 9, pitch: 24, length: 3 }, { step: 14, pitch: 61, length: 8 }],
+      [{ step: 0, pitch: 60, length: 24 }],
+      [{ step: 3, pitch: 0, length: 1 }, { step: 4, pitch: 127, length: 10 }],
+    ];
+    for (const notes of cases) {
+      const full = notes.map((n) => ({ ...n, velocity: 0.9 }));
+      const back = parseMmlToNotes(channelToMml(full, 0, 16), 0, 16, 5);
+      assert.deepEqual(
+        back.map(({ step, pitch, length }) => ({ step, pitch, length })),
+        notes,
+      );
+    }
+  });
+
+  it("leaves the bar untouched when the MML dialog is confirmed without edits", async () => {
+    const song = createBlankSong();
+    song.patterns[0].notes[0].push(
+      { step: 0, pitch: 72, length: 5, velocity: 0.61 },
+      { step: 7, pitch: 74, length: 2, velocity: 0.7 },
+    );
+    const ctrl = createChip1App({ initialSong: song, headlessAudio: true });
+    await ctrl.initChip();
+    const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+    const before = JSON.stringify(ctrl.state.song.patterns[0].notes[0]);
+    app.press("ctrl+m");
+    assert.equal(ctrl.state.dialog, "mml");
+    app.press("enter");
+    assert.equal(ctrl.state.dialog, null);
+    assert.equal(JSON.stringify(ctrl.state.song.patterns[0].notes[0]), before);
+    ctrl.dispose();
+  });
+
+  it("does not collapse chords MML cannot express when the dialog is confirmed unchanged", async () => {
+    const song = createBlankSong();
+    song.patterns[0].notes[1].push(
+      { step: 0, pitch: 64, length: 4, velocity: 0.6 },
+      { step: 0, pitch: 67, length: 4, velocity: 0.6 },
+    );
+    const ctrl = createChip1App({ initialSong: song, headlessAudio: true });
+    await ctrl.initChip();
+    const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+    app.press("f2");
+    app.press("ctrl+m");
+    app.press("enter");
+    assert.equal(ctrl.state.song.patterns[0].notes[1].length, 2);
+    ctrl.dispose();
+  });
+
+  it("keeps the velocity of untouched notes when an MML edit is applied", async () => {
+    const song = createBlankSong();
+    song.patterns[0].notes[0].push(
+      { step: 0, pitch: 72, length: 4, velocity: 0.61 },
+      { step: 4, pitch: 76, length: 4, velocity: 0.7 },
+    );
+    const ctrl = createChip1App({ initialSong: song, headlessAudio: true });
+    await ctrl.initChip();
+    const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+    app.press("ctrl+m");
+    assert.equal(ctrl.state.mmlDraft, "o5 l8 c4 e4 r2");
+    app.press("backspace");
+    app.press("backspace");
+    app.type("g4 r4");
+    assert.equal(ctrl.state.mmlDraft, "o5 l8 c4 e4 g4 r4");
+    app.press("enter");
+    assert.deepEqual(
+      ctrl.state.song.patterns[0].notes[0].map((n) => [n.step, n.pitch, n.velocity]),
+      [
+        [0, 72, 0.61],
+        [4, 76, 0.7],
+        [8, 79, 0.92],
+      ],
+    );
+    ctrl.dispose();
+  });
+});
+
+describe("Saving", () => {
+  it("keeps non-Latin titles distinct and never overwrites a different song", () => {
+    assert.equal(slugifyTitle("ボス戦"), "ボス戦");
+    assert.equal(slugifyTitle("Привет мир"), "привет-мир");
+    assert.equal(slugifyTitle("Café"), "café");
+    assert.equal(slugifyTitle("🎵"), "untitled-chip");
+    assert.equal(slugifyTitle("CON"), "con-song");
+    assert.notEqual(slugifyTitle("ボス戦"), slugifyTitle("テスト"));
+
+    const dir = tmpDir("chip1-save-");
+    try {
+      const a = emptySong();
+      a.title = "Boss!";
+      const b = emptySong();
+      b.title = "Boss?";
+      const pathA = saveSongToFile(a, dir);
+      const pathB = saveSongToFile(b, dir);
+      assert.notEqual(pathA, pathB);
+      assert.equal(loadSongFromFile(pathA).title, "Boss!");
+      assert.equal(loadSongFromFile(pathB).title, "Boss?");
+
+      a.bpm = 180;
+      assert.equal(saveSongToFile(a, dir, pathA), pathA);
+      assert.equal(loadSongFromFile(pathA).bpm, 180);
+      assert.equal(listSavedSongs(dir).length, 2);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("re-saves to the file it saved before and lists songs from saveDir", async () => {
+    const dir = tmpDir("chip1-ui-save-");
+    try {
+      const ctrl = createChip1App({ initialSong: emptySong(), headlessAudio: true, saveDir: dir });
+      await ctrl.initChip();
+      const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+      app.type("1");
+      app.press("ctrl+s");
+      const first = ctrl.state.songPath;
+      assert.ok(first && fs.existsSync(first));
+      app.type("2");
+      app.press("ctrl+s");
+      assert.equal(ctrl.state.songPath, first);
+      assert.equal(ctrl.isDirty(), false);
+      app.press("ctrl+o");
+      assert.deepEqual(ctrl.state.savedSongFiles, [first]);
+      ctrl.dispose();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Saving the song a session was opened with", () => {
+  it("writes back to the file the song was loaded from", async () => {
+    const dir = tmpDir("chip1-reopen-");
+    try {
+      const song = emptySong();
+      song.title = "Reopened";
+      const file = saveSongToFile(song, dir);
+      const ctrl = createChip1App({
+        initialSong: loadSongFromFile(file),
+        initialSongPath: file,
+        headlessAudio: true,
+        saveDir: dir,
+      });
+      await ctrl.initChip();
+      const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+      app.type("135");
+      app.press("ctrl+s");
+      assert.equal(ctrl.state.songPath, file);
+      assert.deepEqual(listSavedSongs(dir), [file]);
+      assert.equal(loadSongFromFile(file).patterns[0].notes[0].length, 3);
+      ctrl.dispose();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Unsaved changes", () => {
+  it("asks before quitting a modified song and never quits on a single grid-mode key", async () => {
+    const dir = tmpDir("chip1-quit-");
+    try {
+      let quits = 0;
+      const ctrl = createChip1App({
+        initialSong: createBlankSong(),
+        headlessAudio: true,
+        saveDir: dir,
+        onQuit: () => quits++,
+      });
+      await ctrl.initChip();
+      const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+
+      app.press("ctrl+c");
+      assert.equal(quits, 1, "an unmodified song quits immediately");
+
+      app.type("1234567");
+      app.type("v");
+      app.type("q");
+      app.type("Q");
+      assert.equal(quits, 1);
+      assert.equal(ctrl.state.dialog, null);
+
+      app.press("ctrl+x");
+      assert.equal(ctrl.state.dialog, "unsaved");
+      app.press("escape");
+      assert.equal(ctrl.state.dialog, null);
+      assert.equal(quits, 1);
+
+      app.press("ctrl+q");
+      app.press("enter");
+      assert.equal(quits, 2);
+      assert.equal(ctrl.isDirty(), false);
+      assert.equal(listSavedSongs(dir).length, 1);
+
+      app.type("v1");
+      const recovered = ctrl.saveRecovery();
+      assert.ok(recovered?.endsWith("-recovered.chip.json"));
+      ctrl.dispose();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Unsaved changes when switching songs or failing to save", () => {
+  it("asks before opening another song over unsaved edits", async () => {
+    const ctrl = createChip1App({ initialSong: createBlankSong(), headlessAudio: true });
+    await ctrl.initChip();
+    const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+    app.type("1234");
+    const edited = JSON.stringify(ctrl.state.song);
+
+    app.press("ctrl+o");
+    assert.equal(ctrl.state.dialog, "songs");
+    app.press("enter");
+    assert.equal(ctrl.state.dialog, "unsaved");
+    assert.equal(JSON.stringify(ctrl.state.song), edited);
+    app.press("escape");
+    assert.equal(ctrl.state.dialog, null);
+    assert.equal(JSON.stringify(ctrl.state.song), edited);
+
+    app.press("ctrl+o");
+    app.press("enter");
+    app.press("down");
+    app.press("enter");
+    assert.equal(ctrl.state.dialog, null);
+    assert.equal(ctrl.state.song.title, "Overworld Quest");
+    assert.equal(ctrl.isDirty(), false);
+    ctrl.dispose();
+  });
+
+  it("does not quit through Save & Quit when the save fails", async () => {
+    const dir = tmpDir("chip1-savefail-");
+    try {
+      const notADir = path.join(dir, "file-not-dir");
+      fs.writeFileSync(notADir, "x");
+      let quits = 0;
+      const ctrl = createChip1App({
+        initialSong: createBlankSong(),
+        headlessAudio: true,
+        saveDir: notADir,
+        onQuit: () => quits++,
+      });
+      await ctrl.initChip();
+      const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+      app.type("1");
+      app.press("ctrl+q");
+      app.press("enter");
+      assert.equal(quits, 0);
+      assert.equal(ctrl.state.statusKind, "warn");
+      assert.equal(ctrl.isDirty(), true);
+      ctrl.dispose();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Pattern capacity", () => {
+  it("refuses rhythm reflows that would push notes past P16 instead of deleting them", () => {
+    const song = emptySong(16);
+    for (let i = 0; i < 64; i++) {
+      song.patterns[Math.floor(i / 4)].notes[0].push({ step: (i % 4) * 4, pitch: 60 + (i % 7), length: 4, velocity: 0.9 });
+    }
+    const before = JSON.stringify(song);
+    assert.throws(() => stampRhythmOnEvent(song, 0, 0, 8), RhythmOverflowError);
+    assert.equal(JSON.stringify(song), before);
+    assert.equal(flattenChannelNotes(song, 0).length, 64);
+  });
+
+  it("stops the pen at the end of P16 instead of wrapping over existing notes", async () => {
+    const song = emptySong(16);
+    const ctrl = createChip1App({ initialSong: song, headlessAudio: true });
+    await ctrl.initChip();
+    const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+    ctrl.state.activePattern = 15;
+    ctrl.state.cursorStep = 0;
+    app.type("f");
+    app.type("1");
+    const lastBar = () => JSON.stringify(ctrl.state.song.patterns[15].notes[0]);
+    const written = lastBar();
+    app.type("357");
+    app.type("0");
+    assert.equal(lastBar(), written);
+    assert.equal(ctrl.state.statusKind, "warn");
+    app.press("backspace");
+    app.type("5");
+    assert.equal(ctrl.state.song.patterns[15].notes[0].length, 1);
+    assert.notEqual(lastBar(), written);
+    ctrl.dispose();
+  });
+});
+
+describe("Undo and chip state", () => {
+  it("restores the chip together with the song on undo", async () => {
+    const ctrl = createChip1App({ initialSong: createBlankSong(), headlessAudio: true });
+    await ctrl.initChip();
+    const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+    ctrl.state.selectChip?.("sid");
+    assert.ok(await waitFor(() => ctrl.state.synth.activeChipId === "sid"));
+    app.press("ctrl+z");
+    assert.equal(ctrl.state.song.chip, "nes");
+    assert.ok(await waitFor(() => ctrl.state.synth.activeChipId === "nes"), "driver must follow the undone song");
+    ctrl.dispose();
+  });
+});
+
+describe("Audio backends", () => {
+  it("falls through to the next player when one is missing and keeps time if it exits", async () => {
+    const synth = new ChipSynth(createOverworldQuest());
+    synth.start(true);
+    const engine = new AudioEngine(synth, {
+      backends: [
+        { kind: "coreaudio", label: "missing", command: path.join(os.tmpdir(), "no-such-player-xyz"), args: [] },
+        { kind: "ffplay", label: "short-lived sink", command: process.execPath, args: ["-e", "setTimeout(() => {}, 300)"] },
+      ],
+    });
+    try {
+      engine.startStream();
+      assert.ok(
+        await waitFor(() => engine.statusMessage === "Audio stopped (visual-only)", 8000),
+        `second player should start and then exit, got "${engine.statusMessage}"`,
+      );
+      assert.equal(engine.backend, "silent");
+      const a = synth.getPlaybackState().step;
+      assert.ok(
+        await waitFor(() => synth.getPlaybackState().step !== a, 3000),
+        "transport must keep advancing on the visual clock",
+      );
+    } finally {
+      engine.dispose();
+      synth.dispose();
+    }
+  });
+});
