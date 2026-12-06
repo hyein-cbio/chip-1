@@ -1,0 +1,95 @@
+# CHIP-1
+
+**English** | [Korean](./README.ko.md)
+
+**CHIP-1** is a keyboard-first, handwritten-score 8-bit chiptune TUI DAW built with [`vercel-labs/tui`](https://github.com/vercel-labs/tui) and real open-source hardware sound-chip emulators via [`tetorica-fm2612`](https://www.npmjs.com/package/tetorica-fm2612) (WASM).
+
+## Real Open-Source Hardware Sound Chips
+
+Switch live between 6 sound engines (`Ctrl+I`):
+
+| Chip | Open-Source Core | Sound Character |
+| --- | --- | --- |
+| **NES 2A03 APU** | JSNES WASM (`Apache-2.0`) | Authentic Famicom/NES 2 Pulse (with `$4001=$08` low-octave support) + 4-bit Triangle + LFSR Noise |
+| **Game Boy DMG APU** | MAME WASM (`BSD-3-Clause`) | 2 Pulse + 4-bit Wave RAM Bass + LFSR Noise |
+| **Yamaha YM2413 OPLL** | `ymfm` WASM (`BSD-3-Clause`) | MSX / Master System / Famicom VRC7 2-Op FM (15 ROM Voices + Rhythm Drums) |
+| **Commodore 64 SID 6581** | `chips/m6581` WASM (`zlib`) | 3-Voice Pulse/Saw/Tri + Resonant Analog Lowpass Filter |
+| **Sega Genesis YM2612** | `ymfm` WASM (`BSD-3-Clause`) | Mega Drive 4-Op FM (`fm-lead`, `fm-bass`, `fm-electric-piano`, `four-op-brass`) |
+| **CHIP-1 Built-in DSP** | Pure TypeScript (`AGPL-3.0`) | Built-in zero-dependency PolyBLEP & LFSR hybrid synth |
+
+## Handwritten 2-Pass Score Workflow (`Pitch Mode` → `Rhythm Mode`)
+
+Write melodies the way you hum or jot them down on paper using **relative scale degrees (`1–7`)**, **`0` Rest**, **left-hand home-row durations (`q a s d f`)**, and a dedicated **2-pass Pitch → Rhythm** editor:
+
+- **`1 2 3 4 5 6 7`**: Relative scale degrees (Do Re Mi Fa Sol La Ti) — `8/9` are unused; **`0`** inserts a rest.
+- **`Shift + 1..7` (`! @ # $ % ^ &`)**: Sharp (`♯`, e.g., `Shift+4` = `4♯`).
+- **`Option + 1..7` (`alt+1..7` or macOS `¡ ™ £ ¢ ∞ § ¶`)**: Flat (`♭`, e.g., `Option+6` = `6♭`).
+- **Directional Pitch Relation (Up / Down / Same)**:
+  - Default: Nearest musical motion (±6 semitones).
+  - **`↑` (or `w`)**: Next note goes **↗ up** — e.g., `5` → `↑` → `3` jumps up an octave (`G5 → E6`).
+  - **`↓` (or `x`)**: Next note goes **↘ down** — e.g., `3` → `↓` → `5` drops down (`E5 → G4`).
+  - **`=` (or `e`)**: Next note stays the **= same**.
+  - **`Shift+↑` (`W`) / `Shift+↓` (`X`) / `Shift+E`**: Re-apply direction to the note you just wrote.
+- **Left-Hand Durations (`q a s d f`)**:
+  - **`f`** = 4 beats (◉), **`d`** = 2 beats (○), **`s`** = 1 beat (♩), **`a`** = 1/2 beat (♪), **`q`** = 1/4 beat (♬).
+  - **Dotted (`×1.5`)**: **`Option + f/d/s/a/q`** OR **`Shift + F/D/S/A/Q`** (or **`.`**).
+- **`B` — 2-Pass Rhythm Mode (Pitch Mode ↔ Rhythm Mode)**:
+  1. Type notes and rests quickly in Pitch Mode (e.g., `17654321` or `12305`).
+  2. Press **`B`** to rewind to Note #1 and stamp beat durations (`s`, `Option+a`, `q`, `Shift+S`, `d`…) — notes and rests reflow automatically across patterns (`P1 → P2 → …`) and switch to Song Playback Mode.
+- **Navigation, Transpose & Editing**:
+  - **Mouse Wheel / Trackpad Scroll** (or `PageUp`/`PageDown` or right-edge `▲`/`▼`): Scroll visible Piano Roll octaves smoothly.
+  - **`Option+↑` / `Option+↓`** (or top-bar `[-] KEY [+]`) : Live key modulation/transposition.
+  - **`T`**: Tie (extend previous note) · **`Backspace`**: Erase last note · **`Z`/`C`**: Base octave down/up.
+  - **Drum Pen (`CH4`)**: `1`–`7` or `K`ick, `S`nare, `C`lap, `T`om, `H`iHat, `O`penH, `L`aser, `X`Crash (`Shift+Letter` stacks).
+  - **`Ctrl+M`**: MML Score Editor · **`V`**: Toggle PEN ↔ GRID mode · **`Ctrl+C` / `Ctrl+X` / `Ctrl+Q` / `[×]`**: Quit.
+
+> **Note:** parts of the in-app UI (mode badges, status messages and the help screen) are currently in Korean.
+
+## Saving, Safety & Limits
+
+- **Unsaved changes are never dropped silently**: quitting (or opening another song) with unsaved edits asks to *Save*, *Discard* or *Cancel*. Pressing `Ctrl+C` again inside that prompt force-quits, but writes a `songs/<title>-recovered.chip.json` copy first.
+- **`Ctrl+S`** saves to `songs/<title>.chip.json` (Unicode titles are kept). Saving re-uses the file the song was opened from; it never overwrites a *different* song — a free name like `<title>-2.chip.json` is picked instead. Writes are atomic. WAV / Web Score exports replace the previous export of the same title and say so in the status bar.
+- **Song files are treated as untrusted input**: `.chip.json` files are validated and clamped on load (unknown chips/scales, out-of-range notes, oversized files and control / bidi characters are rejected or stripped).
+- **Max 16 patterns**: Pitch Mode stops at the end of `P16` (move the cursor or `Backspace` to overwrite), and Rhythm Mode refuses a stamp that would push notes past `P16` instead of deleting them.
+- **MML editor** (`Ctrl+M`) round-trips any monophonic bar losslessly (odd lengths and cross-bar notes are written as ties, e.g. `c4&c16`); confirming without edits leaves the bar untouched.
+- **Hardware panning**: Game Boy and YM2612 hard-pan a channel when its pan is beyond ±0.5 (as the real chips do); NES, SID and YM2413 are mono chips, so pan applies to the hybrid drum layer only.
+
+## Quick Start
+
+Requires **Node.js 24+**.
+
+```bash
+npm install
+npm run build:audio   # compiles low-latency macOS CoreAudio streamer (auto-built on launch if omitted)
+npm start
+```
+
+Audio output uses the bundled CoreAudio streamer on macOS, then `ffplay`, then `aplay` (Linux); without any of them CHIP-1 keeps playing visually.
+
+### CLI Options
+
+```bash
+node src/index.ts                             # Start with Overworld Quest (NES 2A03)
+node src/index.ts --preset c64                # overworld | lullaby | neon | boss | c64 | blank
+node src/index.ts --chip ym2413               # nes | gameboy | ym2413 | sid | ym2612 | dsp
+node src/index.ts --export-wav out.wav            # Render song through its real chip to WAV and exit
+node src/index.ts --export-score out.html         # Export interactive VexFlow Web Score (HTML + embedded chip audio, offline, strict CSP)
+node src/index.ts --export-score out.html --theme neon --no-audio
+node src/index.ts --headless                      # Visual-only mode without system audio
+```
+
+## Tests
+
+```bash
+npm test
+npm run typecheck
+npm run build        # compiles dist/ (used by the `chip-1` bin and `npm pack`)
+```
+
+## License
+
+CHIP-1 is licensed under the **GNU Affero General Public License v3.0 (`AGPL-3.0-only`)** — see [LICENSE](./LICENSE) for the full text.
+
+- **Your Music Belongs 100% to You**: Songs (`.chip.json`), MML scores, and exported `.wav` audio created with CHIP-1 are **not** subject to the AGPL. Artists, musicians, YouTubers, and indie game developers are completely free to use their creations in personal or commercial projects without attribution or royalties.
+- **Commercial / Dual Licensing**: If you wish to embed, modify, or host CHIP-1 inside a closed-source commercial application or proprietary web service (SaaS) without AGPL-3.0 source-disclosure obligations, please contact the author to arrange a commercial license.
+- **Third-Party Components**: CHIP-1 depends on permissively licensed open-source packages (`tui` under `Apache-2.0`; `vexflow` under `MIT`; `tetorica-fm2612` runtime and its `ymfm`, MAME Game Boy, JSNES, and `chips/m6581` cores under `BSD-3-Clause`, `Apache-2.0`, and `zlib`).
