@@ -1,0 +1,38 @@
+{
+  "name": "chip-1",
+  "version": "0.1.0",
+  "description": "CHIP-1 — Easy 8-bit chiptune TUI DAW built with vercel-labs/tui",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "chip-1": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "native/chip1-audio.c",
+    "README.md",
+    "README.ko.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "start": "node src/index.ts",
+    "dev": "node src/index.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "build:audio": "clang -O2 -Wall -framework AudioToolbox -o native/chip1-audio native/chip1-audio.c",
+    "test": "node --test test/*.test.ts",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "tetorica-fm2612": "^0.2.49",
+    "tui": "^0.2.1",
+    "vexflow": "^5.11.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "typescript": "7.0.2"
+  }
+}
