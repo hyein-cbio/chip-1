@@ -1,10 +1,14 @@
 # AGENTS.md
 
 ## Commands
-- `npm test` — node:test suites in `test/*.test.ts` (`chip1.test.ts` = features, `hardening.test.ts` = security / data-loss regressions).
-- `npm run typecheck` — `tsc -p tsconfig.json` (src + test, no emit). Must stay at 0 errors.
-- `npm run build` — compiles `src/` to `dist/` (the `chip-1` bin points at `dist/index.js`; `prepack` runs it). `dist/` is gitignored.
-- `npm start` — runs `src/index.ts` directly (Node 24+ type stripping).
+- Use Node.js 24+. `npm start` (or `npm run dev`) runs `src/index.ts` directly with Node's TypeScript stripping; no `dist/` build is needed.
+- `npm test` — Node's test runner executes `test/*.test.ts`: `chip1.test.ts` (features), `hardening.test.ts` (security and data-loss regressions), and `i18n.test.ts` (CLI/TUI localization).
+- `npm run typecheck` — checks `src/` and `test/` with `tsconfig.json` without emitting files. Keep it error-free.
+
+## Build and packaging
+- `npm run build` uses `tsconfig.build.json` to transpile only `src/` from TypeScript to JavaScript in `dist/`. The installed `chip-1` command runs `dist/index.js`.
+- Edit and commit source files, not `dist/`: the generated directory is gitignored and can be rebuilt. npm still ships it via `package.json`'s `files` list, and `prepack` rebuilds it before `npm pack` or `npm publish`.
+- `npm run build:audio` is separate: it compiles the macOS CoreAudio helper. npm ships `native/chip1-audio.c`, not the generated `native/chip1-audio` binary.
 
 ## Conventions
 - Docs are bilingual: `README.md` is English and must contain no Korean text; `README.ko.md` is the Korean translation. Keep both in sync (same sections, bullets, code blocks) and list both in `package.json` `files`.
@@ -12,5 +16,6 @@
 - Web Score HTML: embed data with `jsonForScript`, never `innerHTML` with song text; keep the CSP script hashes valid.
 - Writes to user files go through `writeFileAtomic`; saving must never overwrite a different song (`saveSongToFile` with `previousPath`).
 
-## Planned
-- In-app i18n: UI strings (mode badges, status messages, help dialog) are currently mixed Korean/English and hard-coded in `src/ui/*.ts`. Extract them into a locale layer (en / ko) before adding new UI text.
+## Localization
+- Add or update user-facing CLI/TUI messages in both `src/i18n/en.ts` and `src/i18n/ko.ts`, and use `getMessages` from `src/i18n/index.ts` instead of adding hard-coded UI strings. Some panels still use English.
+- English is the default. `--lang en|ko` sets the startup language; the TUI picker (F5 or the `[EN]`/`[KO]` badge) switches it for the current session only. Keep localization out of saved songs and exported Web Scores.
