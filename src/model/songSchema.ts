@@ -127,14 +127,19 @@ export function normalizeSong(raw: unknown): Song {
   }
   if (!Array.isArray(raw.channels)) throw new SongFormatError("missing channels");
 
-  const patterns = raw.patterns.slice(0, MAX_PATTERNS).map(normalizePattern);
+  if (raw.patterns.length > MAX_PATTERNS) {
+    throw new SongFormatError(`too many patterns (maximum ${MAX_PATTERNS})`);
+  }
+  const patterns = raw.patterns.map(normalizePattern);
   const channelsRaw = raw.channels;
   const channels = createDefaultChannels().map((def, i) =>
     normalizeChannel(channelsRaw[i], def),
   ) as Song["channels"];
   const order = (Array.isArray(raw.order) ? raw.order : [])
-    .filter((v): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) < patterns.length)
-    .slice(0, MAX_ORDER_LENGTH);
+    .filter((v): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) < patterns.length);
+  if (order.length > MAX_ORDER_LENGTH) {
+    throw new SongFormatError(`too many song order entries (maximum ${MAX_ORDER_LENGTH})`);
+  }
   const root = finiteNumber(raw.rootNote);
 
   return {

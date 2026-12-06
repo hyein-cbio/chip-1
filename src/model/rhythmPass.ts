@@ -1,6 +1,7 @@
 import {
   type ChannelId,
   createEmptyPattern,
+  MAX_ORDER_LENGTH,
   MAX_PATTERNS,
   type Note,
   type Song,
@@ -101,14 +102,14 @@ export function flattenChannelEvents(song: Song, channelId: ChannelId): GlobalEv
 /**
  * Writes a flattened global note timeline back into `song.patterns`, automatically
  * creating new patterns if notes flow past the existing pattern bank, and ensuring
- * every newly populated pattern is included in `song.order`.
+ * the song order follows the timeline whenever it has room for more entries.
  */
 export function scatterChannelNotes(
   song: Song,
   channelId: ChannelId,
   notes: readonly GlobalNote[],
-): number {
-  const overflowing = notes.filter((n) => n.globalStep >= MAX_GLOBAL_STEPS).length;
+): { highestPattern: number; orderIncomplete: boolean } {
+  const overflowing = notes.filter((n) => n.globalStep + n.length > MAX_GLOBAL_STEPS).length;
   if (overflowing > 0) {
     throw new RhythmOverflowError(
       `${overflowing} note(s) would move past pattern P${MAX_PATTERNS} (max ${MAX_PATTERNS} patterns)`,
@@ -144,13 +145,16 @@ export function scatterChannelNotes(
     pat.notes[channelId].sort((a, b) => a.step - b.step || a.pitch - b.pitch);
   }
 
-  for (let p = 0; p <= highestTouchedPattern; p++) {
-    if (!song.order.includes(p)) {
-      song.order.push(p);
-    }
+  // A note can start in one bar and ring into later bars without creating a new onset.
+  const highestPattern = Math.max(highestTouchedPattern, Math.ceil(maxStepEnd / STEPS_PER_BAR) - 1);
+  let orderIncomplete = false;
+  for (let p = 0; p <= highestPattern; p++) {
+    if (song.order.includes(p)) continue;
+    if (song.order.length < MAX_ORDER_LENGTH) song.order.push(p);
+    else orderIncomplete = true;
   }
 
-  return highestTouchedPattern;
+  return { highestPattern, orderIncomplete };
 }
 
 /** Finds the global event index (note or rest) at or immediately after `(patternIndex, step)`. */
@@ -185,6 +189,7 @@ export interface RhythmStampResult {
   nextPatternIndex: number;
   nextStep: number;
   spannedMultiBar: boolean;
+  orderIncomplete: boolean;
 }
 
 /**
@@ -220,7 +225,7 @@ export function stampRhythmOnEvent(
       velocity: e.velocity,
     }));
 
-  const highestPat = scatterChannelNotes(song, channelId, onlyNotes);
+  const { highestPattern, orderIncomplete } = scatterChannelNotes(song, channelId, onlyNotes);
 
   const nextIdx = Math.min(all.length - 1, idx + 1);
   const nextEv = all[nextIdx];
@@ -239,7 +244,8 @@ export function stampRhythmOnEvent(
     nextIndex: idx + 1 < all.length ? idx + 1 : idx,
     nextPatternIndex,
     nextStep,
-    spannedMultiBar: highestPat > 0,
+    spannedMultiBar: highestPattern > 0,
+    orderIncomplete,
   };
 }
 
@@ -252,7 +258,7 @@ export function insertRestBeforeEvent(
   channelId: ChannelId,
   eventIndex: number,
   restSteps: number,
-): { patternIndex: number; step: number; spannedMultiBar: boolean } | null {
+): { patternIndex: number; step: number; spannedMultiBar: boolean; orderIncomplete: boolean } | null {
   const all = flattenChannelEvents(song, channelId);
   if (all.length === 0) return null;
 
@@ -266,14 +272,14 @@ export function insertRestBeforeEvent(
     }
   }
 
-  const highestPat = scatterChannelNotes(song, channelId, notes);
+  const { highestPattern, orderIncomplete } = scatterChannelNotes(song, channelId, notes);
   const nextStepGlobal = pivotStep + restSteps;
   const patternIndex = Math.min(
     song.patterns.length - 1,
     Math.floor(nextStepGlobal / STEPS_PER_BAR),
   );
   const step = nextStepGlobal - patternIndex * STEPS_PER_BAR;
-  return { patternIndex, step, spannedMultiBar: highestPat > 0 };
+  return { patternIndex, step, spannedMultiBar: highestPattern > 0, orderIncomplete };
 }
 
 /** Looks up the pitch of the most recent note strictly before `(patternIndex, step)` across bars! */

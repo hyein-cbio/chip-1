@@ -74,9 +74,9 @@ export function chipEngineInfo(id: unknown): ChipEngineInfo {
   return isChipEngineId(id) ? CHIP_ENGINE_MAP[id] : CHIP_ENGINE_MAP.nes;
 }
 
-export const MAX_PATTERNS = 16;
+export const MAX_PATTERNS = 128;
 export const STEPS_PER_PATTERN = 16;
-export const MAX_ORDER_LENGTH = 32;
+export const MAX_ORDER_LENGTH = 128;
 
 export type PulseDuty = 0.125 | 0.25 | 0.5 | 0.75;
 

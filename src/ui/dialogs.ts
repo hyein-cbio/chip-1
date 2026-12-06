@@ -625,6 +625,8 @@ function drawHelpDialog(frame: Frame, state: AppState): void {
     ["Option+↑/↓", m.transpose],
     ["K / L", m.scale],
     ["[ / ] / P", m.pattern],
+    ["Ctrl+T", m.newPattern],
+    ["Ctrl+← / →", m.orderNavigation],
     ["O / ^M / ^R", m.openEditRiff],
     ["^S / ^E / ^C", m.saveExportQuit],
   ];

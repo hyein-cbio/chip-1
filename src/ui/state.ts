@@ -29,6 +29,8 @@ export interface AppState {
   activeChannel: ChannelId;
   activePattern: number;
   playMode: PlayMode;
+  orderPageAnchor: number | null; // null follows the transport
+  patternPageAnchor: number | null; // null follows the selected pattern
 
   scaleLock: boolean;
   showGhostNotes: boolean;

@@ -63,8 +63,9 @@ To try generating accompaniment on a blank song, run `npm start -- --preset blan
 
 ## Patterns and Song Order
 
-- **Playback:** `Space` plays or pauses. `Ctrl+P` switches between **Pattern** mode (loop the selected pattern) and **Song** mode (follow the `ORDER` list). Use `[` / `]` to select a pattern to edit; selecting it does not add it to `ORDER`.
-- **Arrange a song:** `Ctrl+A` appends the selected pattern to `ORDER` (up to 32 slots). Add a pattern more than once to repeat it. The `ORDER` buttons `[+]` / `[-]` append the selected pattern or remove the last slot. In Grid mode, `Shift+A` also removes the last slot; right-click an `ORDER` slot to remove that entry instead. Removing an entry does not delete its pattern.
+- **Playback:** `Space` plays or pauses. `Ctrl+P` switches between **Pattern** mode (loop the selected pattern) and **Song** mode (follow `ORDER`). `Ctrl+←` / `Ctrl+→` jumps to the previous or next slot in `ORDER`.
+- **Manage patterns:** Use `[` / `]` to select a pattern to edit. Press `Ctrl+T` or click `[+]` next to `PATTERNS` to add a blank one. Use `[<]` / `[>]` to page through either row of the arranger. Selecting or creating a pattern does not by itself add it to `ORDER`.
+- **Arrange a song:** `Ctrl+A` appends the selected pattern to `ORDER` (up to 128 slots). Add a pattern more than once to repeat it. The `ORDER` buttons `[+]` / `[-]` append the selected pattern or remove the last slot. In Grid mode, `Shift+A` also removes the last slot; right-click an `ORDER` slot to remove that entry instead. Removing an entry does not delete its pattern.
 - **Copy, clear, and undo:** In Grid mode, lowercase `c` copies all channels’ notes to the next pattern (wrapping to the first after the last), replacing the destination’s notes. `Shift+C` clears only the selected channel in the current pattern. Use `Ctrl+Z` to undo and `Ctrl+Y` to redo these edits.
 
 ## Saving, Safety & Limits
@@ -73,7 +74,7 @@ To try generating accompaniment on a blank song, run `npm start -- --preset blan
 - **Unsaved changes are never dropped silently**: quitting (or opening another song) with unsaved edits asks to *Save*, *Discard* or *Cancel*. Pressing `Ctrl+C` again inside that prompt force-quits, but writes a `songs/<title>-recovered.chip.json` copy first.
 - **`Ctrl+S`** saves to `songs/<title>.chip.json` (Unicode titles are kept). Saving re-uses the file the song was opened from; it never overwrites a *different* song — a free name like `<title>-2.chip.json` is picked instead. Writes are atomic. WAV / Web Score exports replace the previous export of the same title and say so in the status bar.
 - **Song files are treated as untrusted input**: `.chip.json` files are validated and clamped on load (unknown chips/scales, out-of-range notes, oversized files and control / bidi characters are rejected or stripped).
-- **Max 16 patterns**: Pitch Mode stops at the end of `P16` (move the cursor or `Backspace` to overwrite), and Rhythm Mode refuses a stamp that would push notes past `P16` instead of deleting them.
+- **Up to 128 bars:** Each pattern is one four-beat bar; at 120 BPM, a three-minute song takes 90 `ORDER` slots. Pitch mode stops at the end of `P128`, and Rhythm mode refuses edits that would push notes past it. If `ORDER` is full, editing still works, but extra patterns will not be added to song playback until you free slots. Song files over the limits are rejected rather than trimmed. Older CHIP-1 versions may truncate arrangements saved with the higher limits.
 - **MML editor** (`Ctrl+M`) opens the current pattern’s selected channel as text. For a melodic channel, try `o5 l8 c d e g` (octave 5, eighth notes); `r` is a rest and `&` ties lengths (for example, `c4&c16`). On CH4, enter space-separated drum steps: `k+h . h . s+h . h . k+h . h . s+h . o .` uses `+` to stack hits and `.` for a rest. `Enter` applies changes to the selected channel only; confirming unchanged text leaves the bar untouched.
 - **Hardware panning**: Game Boy and YM2612 hard-pan a channel when its pan is beyond ±0.5 (as the real chips do); NES, SID and YM2413 are mono chips, so pan applies to the hybrid drum layer only.
 

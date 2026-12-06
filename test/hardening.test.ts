@@ -23,6 +23,9 @@ import {
   createDefaultChannels,
   createEmptyPattern,
   isChipEngineId,
+  MAX_ORDER_LENGTH,
+  MAX_PATTERNS,
+  STEPS_PER_PATTERN,
   type Note,
   type Song,
 } from "../src/model/types.ts";
@@ -222,6 +225,16 @@ describe("Audio export", () => {
       assert.ok(peak(pcm, 0, SAMPLE_RATE / 4) > 1000, `${chip} downbeat should be audible`);
       assert.equal(peak(pcm, songEnd, pcm.length / 2), 0, `${chip} tail must be silent`);
     }
+  });
+
+  it("renders the last bar at 60 BPM instead of truncating a long arrangement", () => {
+    const song = emptySong(128);
+    song.bpm = 60;
+    song.patterns[127].notes[0].push({ step: 0, pitch: 60, length: 4, velocity: 1 });
+    const pcm = renderSongToPcm(song);
+    assert.equal(pcm.length / 2, 512 * SAMPLE_RATE + Math.ceil(0.35 * SAMPLE_RATE));
+    assert.ok(peak(pcm, 508 * SAMPLE_RATE, 509 * SAMPLE_RATE) > 1000);
+    assert.throws(() => renderSongToPcm(song, { loops: 2 }), /render limit/);
   });
 
   it("keeps the event loop responsive while rendering with a chip", async () => {
@@ -536,37 +549,111 @@ describe("Unsaved changes when switching songs or failing to save", () => {
 });
 
 describe("Pattern capacity", () => {
-  it("refuses rhythm reflows that would push notes past P16 instead of deleting them", () => {
-    const song = emptySong(16);
-    for (let i = 0; i < 64; i++) {
-      song.patterns[Math.floor(i / 4)].notes[0].push({ step: (i % 4) * 4, pitch: 60 + (i % 7), length: 4, velocity: 0.9 });
-    }
-    const before = JSON.stringify(song);
-    assert.throws(() => stampRhythmOnEvent(song, 0, 0, 8), RhythmOverflowError);
-    assert.equal(JSON.stringify(song), before);
-    assert.equal(flattenChannelNotes(song, 0).length, 64);
+  it("preserves 128 patterns and order slots through saving, loading, and score export", (t) => {
+    const song = emptySong(128);
+    const dir = tmpDir("chip1-128-bars-");
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const note = { step: 0, pitch: 69, length: 4, velocity: 0.9 };
+    song.patterns[127].notes[0].push(note);
+    const loaded = loadSongFromFile(saveSongToFile(song, dir));
+    assert.deepEqual(loaded, song);
+    const score = buildQuantizedScore(loaded);
+    assert.equal(score.totalBars, 128);
+    assert.deepEqual(score.measures[127].channels[0][0].pitches, [69]);
+    assert.throws(() => normalizeSong({ ...song, patterns: [...song.patterns, createEmptyPattern(128)] }), /too many patterns/);
+    assert.throws(() => normalizeSong({ ...song, order: [...song.order, 0] }), /too many song order entries/);
   });
 
-  it("stops the pen at the end of P16 instead of wrapping over existing notes", async () => {
-    const song = emptySong(16);
+  it("allows a rhythm reflow into P128 but rejects note onsets or tails past it", () => {
+    const song = emptySong(MAX_PATTERNS - 1);
+    song.patterns.at(-1)!.notes[0].push({ step: 12, pitch: 60, length: 4, velocity: 0.9 });
+    const result = stampRhythmOnEvent(song, 0, 1, 8);
+    assert.ok(result?.spannedMultiBar);
+    assert.equal(song.patterns.length, 128);
+    assert.equal(song.order.at(-1), 127, "include the bar containing the sustained tail");
+    const before = JSON.stringify(song);
+    assert.throws(() => stampRhythmOnEvent(song, 0, 1, 24), RhythmOverflowError);
+    assert.equal(JSON.stringify(song), before);
+
+    song.patterns.at(-1)!.notes[0].push({ step: 12, pitch: 65, length: 4, velocity: 0.9 });
+    const withLastNote = JSON.stringify(song);
+    assert.throws(() => stampRhythmOnEvent(song, 0, 1, 24), RhythmOverflowError);
+    assert.equal(JSON.stringify(song), withLastNote);
+    assert.equal(flattenChannelNotes(song, 0).length, 2);
+  });
+
+  it("keeps edits outside a full song order without writing an oversized order", (t) => {
+    const song = emptySong(2);
+    song.order = Array(MAX_ORDER_LENGTH).fill(0);
     const ctrl = createChip1App({ initialSong: song, headlessAudio: true });
-    await ctrl.initChip();
+    t.after(() => ctrl.dispose());
+    const app = createTestApp({ ...ctrl.options, columns: 100, rows: 30 });
+    app.type("]1");
+    assert.equal(ctrl.state.statusKind, "warn");
+    assert.equal(song.patterns[1].notes[0].length, 1);
+    const result = stampRhythmOnEvent(song, 0, 1, 4);
+    assert.equal(result?.orderIncomplete, true);
+    assert.deepEqual(song.order, Array(MAX_ORDER_LENGTH).fill(0));
+  });
+
+  it("creates P128 by writing and stops the pen at its end without wrapping", (t) => {
+    const song = emptySong(MAX_PATTERNS - 1);
+    const ctrl = createChip1App({ initialSong: song, headlessAudio: true });
+    t.after(() => ctrl.dispose());
     const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
-    ctrl.state.activePattern = 15;
-    ctrl.state.cursorStep = 0;
-    app.type("f");
+    ctrl.state.activePattern = MAX_PATTERNS - 2;
+    app.type("f1");
+    assert.equal(ctrl.state.activePattern, 127);
+    assert.equal(ctrl.state.cursorStep, 0);
     app.type("1");
-    const lastBar = () => JSON.stringify(ctrl.state.song.patterns[15].notes[0]);
+    assert.equal(ctrl.state.song.order.at(-1), 127);
+    const lastBar = () => JSON.stringify(ctrl.state.song.patterns[127].notes[0]);
     const written = lastBar();
-    app.type("357");
-    app.type("0");
+    app.type("3570");
     assert.equal(lastBar(), written);
+    assert.equal(ctrl.state.song.patterns.length, 128);
+    assert.match(ctrl.state.statusText, /P128/);
     assert.equal(ctrl.state.statusKind, "warn");
     app.press("backspace");
     app.type("5");
-    assert.equal(ctrl.state.song.patterns[15].notes[0].length, 1);
+    assert.equal(ctrl.state.song.patterns[127].notes[0].length, 1);
     assert.notEqual(lastBar(), written);
-    ctrl.dispose();
+  });
+
+  it("pages and navigates to P128 and order slot 128 on a narrow terminal", (t) => {
+    const ctrl = createChip1App({ initialSong: emptySong(MAX_PATTERNS - 1), headlessAudio: true });
+    t.after(() => ctrl.dispose());
+    const app = createTestApp({ ...ctrl.options, columns: 52, rows: 24 });
+    const clickInRow = (label: string, target: string) => {
+      const y = app.screen().findIndex((row) => row.includes(label));
+      assert.ok(y >= 0, `visible row: ${label}`);
+      const x = app.screen()[y].indexOf(target);
+      assert.ok(x >= 0, `visible target in ${label}: ${target}`);
+      app.click(x, y);
+    };
+    app.press("ctrl+t");
+    assert.equal(ctrl.state.activePattern, 127);
+    assert.equal(ctrl.state.song.patterns[127].steps, STEPS_PER_PATTERN);
+    app.press("ctrl+a");
+    assert.equal(ctrl.state.song.order.length, 128);
+    clickInRow("PATTERNS:", "[<]");
+    assert.ok(!app.screen().find((row) => row.includes("PATTERNS:"))?.includes("P128"));
+    clickInRow("PATTERNS:", "[>]");
+    clickInRow("PATTERNS:", "P128");
+    clickInRow("ORDER:", "[<]");
+    assert.ok(!app.screen().find((row) => row.includes("ORDER:"))?.includes("P128"));
+    clickInRow("ORDER:", "[>]");
+    clickInRow("ORDER:", "P128");
+    assert.equal(ctrl.state.synth.getPlaybackState().orderIndex, 127);
+    app.press("ctrl+left");
+    assert.equal(ctrl.state.activePattern, 126);
+    app.press("ctrl+right");
+    assert.equal(ctrl.state.activePattern, 127);
+    app.press("ctrl+t");
+    app.press("ctrl+a");
+    assert.equal(ctrl.state.statusKind, "warn");
+    assert.equal(ctrl.state.song.patterns.length, 128);
+    assert.equal(ctrl.state.song.order.length, 128);
   });
 });
 

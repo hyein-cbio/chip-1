@@ -245,6 +245,19 @@ export class ChipSynth {
     return Math.max(0, Math.min(this.song.patterns.length - 1, this.activePatternIndex));
   }
 
+  /** Frame count for one pass, using the same per-step rounding as playback. */
+  public getCycleFrameCount(): number {
+    const indices = this.mode === "song" && this.song.order.length > 0
+      ? this.song.order
+      : [this.activePatternIndex];
+    let frames = 0;
+    for (const i of indices) {
+      const steps = this.song.patterns[i]?.steps ?? 16;
+      for (let step = 0; step < steps; step++) frames += this.getStepSamples(step);
+    }
+    return frames;
+  }
+
   public start(resetPosition = false): void {
     if (resetPosition) {
       this.currentStep = 0;

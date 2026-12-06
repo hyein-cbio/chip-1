@@ -59,12 +59,13 @@ import {
   createEmptyPattern,
   DRUM_LANES,
   DRUM_STYLES,
+  MAX_ORDER_LENGTH,
   MAX_PATTERNS,
   MELODIC_STYLES,
   PULSE_DUTIES,
   type Song,
 } from "../model/types.ts";
-import { drawArranger } from "./arranger.ts";
+import { addPattern, appendOrderPattern, drawArranger, jumpToOrderSlot, removeOrderSlot } from "./arranger.ts";
 import { drawActiveDialog } from "./dialogs.ts";
 import { drawPianoRoll } from "./pianoRoll.ts";
 import { drawSidebar } from "./sidebar.ts";
@@ -473,9 +474,9 @@ function writePenRelativeDegree(
   });
   list.sort((a, b) => a.step - b.step);
 
-  if (!state.song.order.includes(state.activePattern)) {
-    state.song.order.push(state.activePattern);
-  }
+  const missingFromOrder = !state.song.order.includes(state.activePattern);
+  const orderIncomplete = missingFromOrder && state.song.order.length >= MAX_ORDER_LENGTH;
+  if (missingFromOrder && !orderIncomplete) state.song.order.push(state.activePattern);
 
   state.penRefMidi = pitch;
   state.lastWrittenStep = step;
@@ -494,6 +495,7 @@ function writePenRelativeDegree(
         state.song.patterns.push(createEmptyPattern(state.song.patterns.length));
       }
       state.activePattern = nextPatIdx;
+      state.patternPageAnchor = null;
       state.synth.setActivePattern(nextPatIdx);
       state.cursorStep = 0;
       flowNote = state.messages.status.penAdvance(state.song.patterns[nextPatIdx].id);
@@ -510,8 +512,9 @@ function writePenRelativeDegree(
   const relBadge = relUsed === "auto" ? "" : ` (${state.messages.ribbon.relation[relUsed]})`;
   setStatus(
     state,
-    `✎ ${durationSymbol(len)}${degLabel} → ${midiToName(pitch)}${relBadge}${flowNote}`,
-    "ok",
+    orderIncomplete ? state.messages.status.orderIncomplete
+      : `✎ ${durationSymbol(len)}${degLabel} → ${midiToName(pitch)}${relBadge}${flowNote}`,
+    orderIncomplete ? "warn" : "ok",
   );
 }
 
@@ -755,6 +758,8 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     activeChannel: 0,
     activePattern: 0,
     playMode: "pattern",
+    orderPageAnchor: null,
+    patternPageAnchor: null,
     scaleLock: true,
     showGhostNotes: true,
     cursorStep: 0,
@@ -821,6 +826,8 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     state.song = song;
     synth.setSong(song);
     state.activePattern = Math.max(0, Math.min(song.patterns.length - 1, state.activePattern));
+    state.synth.setActivePattern(state.activePattern);
+    state.patternPageAnchor = null;
     state.lastWrittenStep = null;
     state.penCapacityAt = null;
     if (synth.activeChipId !== song.chip) {
@@ -888,6 +895,8 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       state.songPath = filePath;
       state.savedSnapshot = JSON.stringify(song);
       state.activePattern = 0;
+      state.orderPageAnchor = null;
+      state.patternPageAnchor = null;
       state.cursorStep = 0;
       state.lastWrittenStep = null;
       state.penCapacityAt = null;
@@ -997,6 +1006,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     const localStep = ev.globalStep - patIdx * 16;
     state.rhythmNoteIndex = idx;
     state.activePattern = patIdx;
+    state.patternPageAnchor = null;
     state.synth.setActivePattern(patIdx);
     state.cursorStep = localStep;
     if (ev.kind === "note") {
@@ -1074,6 +1084,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     const finished = res.appliedIndex + 1 >= res.totalEvents;
     state.rhythmNoteIndex = res.nextIndex;
     state.activePattern = res.nextPatternIndex;
+    state.patternPageAnchor = null;
     state.synth.setActivePattern(res.nextPatternIndex);
     state.cursorStep = res.nextStep;
     const allAfter = flattenChannelEvents(state.song, state.activeChannel);
@@ -1086,7 +1097,9 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     const durLabel = status.beatLength(
       durationSymbol(res.stampedLength), opt.beatsLabel, dotted && opt.dottedSteps !== opt.steps,
     );
-    if (finished) {
+    if (res.orderIncomplete) {
+      setStatus(state, status.orderIncomplete, "warn");
+    } else if (finished) {
       setStatus(state, status.rhythmDone(res.totalEvents, itemName, durLabel), "ok");
     } else {
       const nextPatId = state.song.patterns[res.nextPatternIndex]?.id ?? "P1";
@@ -1139,7 +1152,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     const [topBar, mainArea, arrangerArea, footerBar] = split(
       frame.rect,
       "rows",
-      [1, -1, 3, 1],
+      [1, -1, 4, 1],
     );
 
     const sidebarWidth = frame.rect.columns >= 96 ? 30 : frame.rect.columns >= 80 ? 25 : 21;
@@ -1295,6 +1308,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     if (matchesShortcut(key, "ctrl+p")) {
       state.playMode = state.playMode === "song" ? "pattern" : "song";
       state.synth.setPlayMode(state.playMode);
+      state.orderPageAnchor = null;
       setStatus(
         state,
         state.playMode === "song" ? "Song Mode (full arrangement)" : "Pattern Loop Mode",
@@ -1303,11 +1317,16 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       return true;
     }
     if (matchesShortcut(key, "ctrl+a")) {
-      if (state.song.order.length < 32) {
-        state.undo.push(state.song);
-        state.song.order.push(state.activePattern);
-        setStatus(state, `Added P${state.activePattern + 1} to Song Order`, "ok");
-      }
+      appendOrderPattern(state);
+      return true;
+    }
+    if (matchesShortcut(key, "ctrl+t")) {
+      addPattern(state);
+      return true;
+    }
+    if (matchesShortcut(key, "ctrl+left") || matchesShortcut(key, "ctrl+right")) {
+      const direction = key.name === "left" ? -1 : 1;
+      jumpToOrderSlot(state, state.synth.getPlaybackState().orderIndex + direction);
       return true;
     }
     if (matchesShortcut(key, "ctrl+q") || matchesShortcut(key, "ctrl+c") || matchesShortcut(key, "ctrl+x")) {
@@ -1560,6 +1579,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     if (ch === "[" && !key.alt) {
       state.activePattern =
         (state.activePattern - 1 + state.song.patterns.length) % state.song.patterns.length;
+      state.patternPageAnchor = null;
       state.synth.setActivePattern(state.activePattern);
       state.lastWrittenStep = null;
       state.penRelation = "auto";
@@ -1569,6 +1589,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     }
     if (ch === "]" && !key.alt) {
       state.activePattern = (state.activePattern + 1) % state.song.patterns.length;
+      state.patternPageAnchor = null;
       state.synth.setActivePattern(state.activePattern);
       state.cursorStep = 0;
       state.lastWrittenStep = null;
@@ -1617,13 +1638,15 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
         if (moved) {
           state.undo.push(before);
           state.activePattern = moved.patternIndex;
+          state.patternPageAnchor = null;
           state.synth.setActivePattern(moved.patternIndex);
           state.cursorStep = moved.step;
           if (moved.spannedMultiBar && state.playMode === "pattern") {
             state.playMode = "song";
             state.synth.setPlayMode("song");
           }
-          setStatus(state, status.insertedRhythmRest(state.defaultNoteLen), "ok");
+          setStatus(state, moved.orderIncomplete ? status.orderIncomplete : status.insertedRhythmRest(state.defaultNoteLen),
+            moved.orderIncomplete ? "warn" : "ok");
         }
         return true;
       }
@@ -1802,6 +1825,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
               state.song.patterns.push(createEmptyPattern(state.song.patterns.length));
             }
             state.activePattern = nextPatIdx;
+            state.patternPageAnchor = null;
             state.synth.setActivePattern(nextPatIdx);
             state.cursorStep = 0;
           } else {
@@ -2015,19 +2039,11 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       return true;
     }
     if (ch === "a") {
-      if (state.song.order.length < 32) {
-        state.undo.push(state.song);
-        state.song.order.push(state.activePattern);
-        setStatus(state, `Added P${state.activePattern + 1} to Song Order`, "ok");
-      }
+      appendOrderPattern(state);
       return true;
     }
     if (ch === "A") {
-      if (state.song.order.length > 1) {
-        state.undo.push(state.song);
-        state.song.order.pop();
-        setStatus(state, "Removed last slot from Song Order", "info");
-      }
+      removeOrderSlot(state, state.song.order.length - 1);
       return true;
     }
     if (ch === "c") {
@@ -2038,6 +2054,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       dst.notes = structuredClone(src.notes);
       dst.name = `${src.name} var`;
       state.activePattern = nextIdx;
+      state.patternPageAnchor = null;
       state.synth.setActivePattern(nextIdx);
       setStatus(state, `Cloned ${src.id} → ${dst.id}`, "ok");
       return true;

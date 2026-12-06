@@ -13,52 +13,47 @@ export interface ExportWavOptions {
 }
 
 const RENDER_BLOCK_FRAMES = 1024;
-const MAX_RENDER_SECONDS = 300;
+// One 128-bar pass at the minimum song tempo (60 BPM) takes 512 seconds.
+// Keep a memory bound for programmatic multi-loop exports, but never truncate a pass.
+const MAX_RENDER_SECONDS = 9 * 60;
 const TAIL_SECONDS = 0.35;
 const RENDER_SLICE_MS = 8;
 
-function* renderSynthBlocks(
+function prepareRender(
   synth: ChipSynth,
   mode: PlayMode,
   patternIndex: number | undefined,
   loops: number,
-): Generator<Int16Array> {
+) {
   synth.setPlayMode(mode);
-  if (patternIndex !== undefined) {
-    synth.setActivePattern(patternIndex);
+  if (patternIndex !== undefined) synth.setActivePattern(patternIndex);
+
+  const songFrames = synth.getCycleFrameCount() * loops;
+  if (!Number.isSafeInteger(loops) || loops < 1 || !Number.isSafeInteger(songFrames) ||
+      songFrames < 1 || songFrames > SAMPLE_RATE * MAX_RENDER_SECONDS) {
+    throw new RangeError("Audio export exceeds the 9-minute render limit or has an invalid loop count");
   }
-  synth.start(true);
+  const totalFrames = songFrames + Math.ceil(SAMPLE_RATE * TAIL_SECONDS);
+  const pcm = new Int16Array(totalFrames * 2);
 
-  let completedLoops = 0;
-  const maxBlocks = Math.ceil((SAMPLE_RATE * MAX_RENDER_SECONDS) / RENDER_BLOCK_FRAMES);
-
-  for (let b = 0; b < maxBlocks && completedLoops < loops; b++) {
-    const buf = new Int16Array(RENDER_BLOCK_FRAMES * 2);
-    const isFinalLoop = completedLoops === loops - 1;
-    if (synth.renderBlock(buf, RENDER_BLOCK_FRAMES, isFinalLoop)) {
-      completedLoops++;
+  function* renderBlocks(): Generator<void> {
+    synth.start(true);
+    for (let offset = 0; offset < songFrames;) {
+      const end = Math.min(songFrames, offset + RENDER_BLOCK_FRAMES);
+      synth.renderBlock(pcm.subarray(offset * 2, end * 2), end - offset, end === songFrames);
+      offset = end;
+      yield;
     }
-    yield buf;
+    synth.stop(false);
+    for (let offset = songFrames; offset < totalFrames;) {
+      const end = Math.min(totalFrames, offset + RENDER_BLOCK_FRAMES);
+      synth.renderBlock(pcm.subarray(offset * 2, end * 2), end - offset, false);
+      offset = end;
+      yield;
+    }
   }
 
-  synth.stop(false);
-  const tailBlocks = Math.ceil((SAMPLE_RATE * TAIL_SECONDS) / RENDER_BLOCK_FRAMES);
-  for (let t = 0; t < tailBlocks; t++) {
-    const buf = new Int16Array(RENDER_BLOCK_FRAMES * 2);
-    synth.renderBlock(buf, RENDER_BLOCK_FRAMES, false);
-    yield buf;
-  }
-}
-
-function concatBlocks(chunks: readonly Int16Array[]): Int16Array {
-  const totalSamples = chunks.reduce((acc, c) => acc + c.length, 0);
-  const pcm = new Int16Array(totalSamples);
-  let offset = 0;
-  for (const c of chunks) {
-    pcm.set(c, offset);
-    offset += c.length;
-  }
-  return pcm;
+  return { pcm, renderBlocks };
 }
 
 function renderSynthLoop(
@@ -67,7 +62,9 @@ function renderSynthLoop(
   patternIndex: number | undefined,
   loops: number,
 ): Int16Array {
-  return concatBlocks([...renderSynthBlocks(synth, mode, patternIndex, loops)]);
+  const { pcm, renderBlocks } = prepareRender(synth, mode, patternIndex, loops);
+  for (const _ of renderBlocks()) { /* Render synchronously. */ }
+  return pcm;
 }
 
 async function renderSynthLoopAsync(
@@ -76,16 +73,15 @@ async function renderSynthLoopAsync(
   patternIndex: number | undefined,
   loops: number,
 ): Promise<Int16Array> {
-  const chunks: Int16Array[] = [];
+  const { pcm, renderBlocks } = prepareRender(synth, mode, patternIndex, loops);
   let sliceStart = performance.now();
-  for (const block of renderSynthBlocks(synth, mode, patternIndex, loops)) {
-    chunks.push(block);
+  for (const _ of renderBlocks()) {
     if (performance.now() - sliceStart >= RENDER_SLICE_MS) {
       await new Promise<void>((resolve) => setImmediate(resolve));
       sliceStart = performance.now();
     }
   }
-  return concatBlocks(chunks);
+  return pcm;
 }
 
 /** Synchronous PCM renderer using built-in DSP (fast fallback). */
