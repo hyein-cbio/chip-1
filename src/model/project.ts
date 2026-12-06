@@ -198,13 +198,34 @@ export function saveRecoveryCopy(song: Song, dir = path.resolve("songs")): strin
   return writeNewFile(dir, `${slugifyTitle(song.title)}-recovered`, SONG_EXT, JSON.stringify(song, null, 2));
 }
 
-export function loadSongFromFile(filePath: string): Song {
-  const size = fs.statSync(filePath).size;
-  if (size > MAX_SONG_FILE_BYTES) {
-    throw new SongFormatError(`Invalid CHIP-1 song file: ${filePath} (file too large: ${size} bytes)`);
-  }
+const NOT_REGULAR_FILE = "not a regular file";
+
+function readSongFileText(filePath: string): string {
+  if (!fs.statSync(filePath).isFile()) throw new SongFormatError(NOT_REGULAR_FILE);
+  const fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
   try {
-    return normalizeSong(JSON.parse(fs.readFileSync(filePath, "utf8")));
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) throw new SongFormatError(NOT_REGULAR_FILE);
+    if (stat.size > MAX_SONG_FILE_BYTES) throw new SongFormatError(`file too large: ${stat.size} bytes`);
+    const buf = Buffer.alloc(MAX_SONG_FILE_BYTES + 1);
+    let total = 0;
+    while (total < buf.length) {
+      const n = fs.readSync(fd, buf, total, buf.length - total, null);
+      if (n === 0) break;
+      total += n;
+    }
+    if (total > MAX_SONG_FILE_BYTES) {
+      throw new SongFormatError(`file too large: more than ${MAX_SONG_FILE_BYTES} bytes`);
+    }
+    return buf.toString("utf8", 0, total);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+export function loadSongFromFile(filePath: string): Song {
+  try {
+    return normalizeSong(JSON.parse(readSongFileText(filePath)));
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     throw new SongFormatError(`Invalid CHIP-1 song file: ${filePath} (${reason})`);

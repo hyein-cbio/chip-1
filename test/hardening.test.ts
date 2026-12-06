@@ -17,7 +17,7 @@ import { channelToMml, parseMmlToNotes } from "../src/model/notation.ts";
 import { createBlankSong, createOverworldQuest } from "../src/model/presets.ts";
 import { listSavedSongs, loadSongFromFile, saveSongToFile, slugifyTitle } from "../src/model/project.ts";
 import { flattenChannelNotes, RhythmOverflowError, stampRhythmOnEvent } from "../src/model/rhythmPass.ts";
-import { normalizeSong, SongFormatError } from "../src/model/songSchema.ts";
+import { MAX_SONG_FILE_BYTES, normalizeSong, SongFormatError } from "../src/model/songSchema.ts";
 import {
   type ChipEngineId,
   createDefaultChannels,
@@ -168,6 +168,78 @@ describe("Untrusted song files", () => {
 
       fs.writeFileSync(file, "{ not json");
       assert.throws(() => loadSongFromFile(file), SongFormatError);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects non-regular song paths without blocking", { skip: process.platform === "win32" }, (t) => {
+    const dir = tmpDir("chip1-non-regular-");
+    try {
+      const fifoPath = path.join(dir, "pipe.chip.json");
+      const mkfifo = spawnSync("mkfifo", [fifoPath]);
+      if (mkfifo.error || mkfifo.status !== 0) {
+        t.skip("mkfifo is unavailable");
+        return;
+      }
+
+      const nullPath = path.join(dir, "null.chip.json");
+      const directoryPath = path.join(dir, "directory.chip.json");
+      fs.symlinkSync("/dev/null", nullPath);
+      fs.mkdirSync(directoryPath);
+
+      const projectUrl = pathToFileURL(path.resolve(import.meta.dirname, "../src/model/project.ts")).href;
+      const paths = [fifoPath, nullPath, directoryPath];
+      const probe = `
+        import { loadSongFromFile } from ${JSON.stringify(projectUrl)};
+        const results = [];
+        for (const filePath of ${JSON.stringify(paths)}) {
+          try {
+            loadSongFromFile(filePath);
+            results.push({ name: "loaded", reason: false });
+          } catch (err) {
+            results.push({
+              name: err.name,
+              reason: err.message.includes("not a regular file"),
+            });
+          }
+        }
+        process.stdout.write(JSON.stringify(results));
+      `;
+      const run = spawnSync(process.execPath, ["--input-type=module", "-e", probe], {
+        encoding: "utf8",
+        timeout: 15000,
+      });
+      assert.equal(run.signal, null, "loading non-regular song paths must not block");
+      assert.equal(run.status, 0, run.stderr);
+      const results = JSON.parse(run.stdout) as { name: string; reason: boolean }[];
+      assert.equal(results.length, paths.length);
+      for (const result of results) {
+        assert.equal(result.name, "SongFormatError");
+        assert.equal(result.reason, true);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("enforces the song file size limit on bytes actually read", () => {
+    const dir = tmpDir("chip1-size-limit-");
+    try {
+      const file = path.join(dir, "size.chip.json");
+      const serialized = JSON.stringify(createBlankSong());
+      const serializedBytes = Buffer.byteLength(serialized);
+      assert.ok(serializedBytes <= MAX_SONG_FILE_BYTES);
+
+      const atLimit = serialized + " ".repeat(MAX_SONG_FILE_BYTES - serializedBytes);
+      fs.writeFileSync(file, atLimit);
+      assert.equal(fs.statSync(file).size, MAX_SONG_FILE_BYTES);
+      assert.doesNotThrow(() => loadSongFromFile(file));
+
+      const overLimit = serialized + " ".repeat(MAX_SONG_FILE_BYTES + 1 - serializedBytes);
+      fs.writeFileSync(file, overLimit);
+      assert.equal(fs.statSync(file).size, MAX_SONG_FILE_BYTES + 1);
+      assert.throws(() => loadSongFromFile(file), { name: "SongFormatError", message: /file too large/ });
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
