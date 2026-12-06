@@ -7,6 +7,7 @@ import { loadSongFromFile } from "../model/project.ts";
 import { MAX_TITLE_LENGTH, sanitizeText, stripUnsafeText } from "../model/songSchema.ts";
 import { keyScaleLabel, NOTE_NAMES, SCALES } from "../model/theory.ts";
 import { CHIP_ENGINES, type ChipEngineId, type ScaleId, type Song } from "../model/types.ts";
+import { deletePattern, resetPattern } from "./arranger.ts";
 import { focusChannelRegister, getActivePattern, setStatus, type AppState } from "./state.ts";
 import { COLORS } from "./theme.ts";
 
@@ -38,7 +39,66 @@ export function drawActiveDialog(frame: Frame, state: AppState): void {
     case "language":
       drawLanguageDialog(frame, state);
       break;
+    case "patternEdit":
+      drawPatternEditDialog(frame, state);
+      break;
   }
+}
+
+function drawPatternEditDialog(frame: Frame, state: AppState): void {
+  const pending = state.pendingPatternEdit;
+  const pattern = pending && state.song.patterns[pending.index];
+  if (!pending || !pattern) return;
+  const { index, mode } = pending;
+  const { patternActions, resetPattern: reset, deletePattern: deletion } = state.messages;
+  const canReset = pattern.notes.some((notes) => notes.length > 0);
+  const canDelete = state.song.patterns.length > 1;
+  const id = `P${index + 1}`;
+  const heading = mode === "reset" ? reset.heading : mode === "delete" ? deletion.heading
+    : canDelete ? patternActions.heading : patternActions.lastPattern;
+  const title = mode === "reset" ? reset.title(id) : mode === "delete" ? deletion.title(id) : patternActions.title(id);
+  const items = [{ value: "cancel", label: reset.cancel }];
+  if (mode === "reset" || (mode === "choose" && canReset)) items.push({ value: "reset", label: reset.confirm });
+  if (mode === "choose" && canDelete) items.push({ value: "delete", label: deletion.action });
+  if (mode === "delete") items.push({ value: "delete", label: deletion.confirm });
+
+  const modalW = Math.max(1, Math.min(64, frame.rect.columns - 4));
+  const modalRect = center(frame.rect, modalW, 10);
+  const ambiguousWidth = frame.cells.ambiguousWidth;
+  const close = (): void => {
+    state.pendingPatternEdit = null;
+    state.dialog = null;
+  };
+  Dialog.Root(frame, {
+    id: `pattern-${mode}-dialog`,
+    open: true,
+    title: ` ${truncate(title, Math.max(0, modalW - 4), "…", ambiguousWidth)} `,
+    onOpenChange: (open) => { if (!open) close(); },
+  }, (dlg) => {
+    Dialog.Content(dlg, modalRect, (content) => {
+      paint(frame, content.rect, { bg: COLORS.bgPanel });
+      const [header, list, footer] = split(inset(content.rect, [0, 1]), "rows", [3, -1, 1]);
+      wrap(heading, header.columns, ambiguousWidth).slice(0, header.rows).forEach((line, j) => {
+        text(frame, header.x, header.y + j, line, { fg: COLORS.textMain, bg: COLORS.bgPanel }, header);
+      });
+      Listbox.Root(frame, {
+        id: `pattern-${mode}-list`,
+        items,
+        defaultHighlighted: "cancel",
+        onValueChange: (val) => {
+          if (mode === "choose" && val === "delete" && canDelete) {
+            state.pendingPatternEdit = { index, mode: "delete" };
+            return;
+          }
+          close();
+          if (val === "reset" && canReset) resetPattern(state, index);
+          if (mode === "delete" && val === "delete" && canDelete) deletePattern(state, index);
+        },
+      }, (lb) => Listbox.Content(lb, list));
+      text(frame, footer.x, footer.y, truncate(reset.hint, footer.columns, "…", ambiguousWidth),
+        { fg: COLORS.textMuted, bg: COLORS.bgPanel }, footer);
+    });
+  });
 }
 
 function drawLanguageDialog(frame: Frame, state: AppState): void {
@@ -627,6 +687,9 @@ function drawHelpDialog(frame: Frame, state: AppState): void {
     ["K / L", m.scale],
     ["[ / ] / P", m.pattern],
     ["Ctrl+T", m.newPattern],
+    ["Ctrl+B / [←+]", m.duplicatePreviousPattern],
+    ["[↺]", m.resetPattern],
+    [m.patternActionsKey, m.patternActions],
     [m.selectScoreNoteKey, m.selectScoreNote],
     [m.dragKey, m.dragNote],
     ["Ctrl+← / →", m.orderNavigation],

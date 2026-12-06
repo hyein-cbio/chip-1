@@ -130,6 +130,23 @@ export function adjustNoteLength(
   return note;
 }
 
+/** Remove a pattern slot and reindex surviving ORDER entries without changing their sequence. */
+export function deletePatternFromSong(song: Song, index: number): boolean {
+  if (song.patterns.length <= 1 || !song.patterns[index]) return false;
+  song.patterns.splice(index, 1);
+  for (let i = index; i < song.patterns.length; i++) {
+    const pattern = song.patterns[i];
+    // Update generated labels, not names or IDs supplied by a song author.
+    if (pattern.id === `P${i + 2}`) pattern.id = `P${i + 1}`;
+    if (pattern.name === `Pattern ${i + 2}`) pattern.name = `Pattern ${i + 1}`;
+  }
+  const order = song.order.filter((pattern) => pattern !== index).map((pattern) =>
+    pattern > index ? pattern - 1 : pattern,
+  );
+  song.order = order.length ? order : [0];
+  return true;
+}
+
 const SONG_EXT = ".chip.json";
 const MAX_SLUG_LENGTH = 48;
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/;

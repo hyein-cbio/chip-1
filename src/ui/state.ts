@@ -14,7 +14,7 @@ import {
 } from "../model/types.ts";
 import type { HitRegion, PianoCell } from "./theme.ts";
 
-export type DialogKind = "songs" | "scale" | "chip" | "mml" | "rename" | "help" | "unsaved" | "language";
+export type DialogKind = "songs" | "scale" | "chip" | "mml" | "rename" | "help" | "unsaved" | "language" | "patternEdit";
 export type InputMode = "pen" | "rhythm" | "repitch" | "grid";
 export type UnsavedAction = "quit" | "open";
 
@@ -74,6 +74,7 @@ export interface AppState {
   songPath: string | null;
   savedSnapshot: string;
   pendingAction: { kind: UnsavedAction; run: () => void } | null;
+  pendingPatternEdit: { index: number; mode: "choose" | "reset" | "delete" } | null;
   penCapacityAt: { pattern: number; step: number } | null;
 
   statusText: string;

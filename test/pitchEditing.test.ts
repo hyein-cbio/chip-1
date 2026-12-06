@@ -40,8 +40,7 @@ it("replaces pitches in a copied pattern while keeping its rhythm, velocity and 
   t.after(() => ctrl.dispose());
   const app = createTestApp({ ...ctrl.options, columns: 120, rows: 28 });
   app.type("]");
-  song.patterns[1].notes = structuredClone(song.patterns[0].notes);
-  song.order.push(1);
+  app.press("ctrl+b");
   const copied = structuredClone(song);
   app.input("\x15"); // Ctrl+U as sent by the terminal.
   assert.equal(ctrl.state.inputMode, "repitch");

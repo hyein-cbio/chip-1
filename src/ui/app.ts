@@ -66,7 +66,7 @@ import {
   type Song,
   STEPS_PER_PATTERN,
 } from "../model/types.ts";
-import { addPattern, appendOrderPattern, drawArranger, jumpToOrderSlot, removeOrderSlot } from "./arranger.ts";
+import { addPattern, appendOrderPattern, drawArranger, duplicatePreviousPattern, jumpToOrderSlot, removeOrderSlot } from "./arranger.ts";
 import { drawActiveDialog } from "./dialogs.ts";
 import { drawPianoRoll, handlePianoNoteDrag } from "./pianoRoll.ts";
 import {
@@ -792,6 +792,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     songPath: config.initialSongPath ?? null,
     savedSnapshot: JSON.stringify(initialSong),
     pendingAction: null,
+    pendingPatternEdit: null,
     penCapacityAt: null,
     statusText: getMessages(locale).status.pitchReady,
     statusKind: "info",
@@ -1420,6 +1421,10 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     }
     if (matchesShortcut(key, "ctrl+t")) {
       addPattern(state);
+      return true;
+    }
+    if (matchesShortcut(key, "ctrl+b")) {
+      duplicatePreviousPattern(state);
       return true;
     }
     if (matchesShortcut(key, "ctrl+left") || matchesShortcut(key, "ctrl+right")) {
