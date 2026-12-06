@@ -1,0 +1,471 @@
+import { drawBox, type Frame, paint, type Rect, text } from "tui";
+import { foldMidiToChipRange } from "../audio/chips.ts";
+import { scaleDegreeForMidi } from "../model/notation.ts";
+import { findNoteAt, toggleNoteInPattern } from "../model/project.ts";
+import { isPitchInScale, isRootPitch, midiToName } from "../model/theory.ts";
+import { CHIP_ENGINE_MAP, DRUM_LANES, type ChannelId } from "../model/types.ts";
+import { drawScoreRibbon } from "./scoreRibbon.ts";
+import {
+  getActivePattern,
+  getChannelRows,
+  scrollPianoRoll,
+  setStatus,
+  type AppState,
+} from "./state.ts";
+import { COLORS } from "./theme.ts";
+
+function isBlackKey(midi: number): boolean {
+  const n = ((midi % 12) + 12) % 12;
+  return n === 1 || n === 3 || n === 6 || n === 8 || n === 10;
+}
+
+export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
+  if (rect.columns < 24 || rect.rows < 9) return;
+
+  const ch = state.song.channels[state.activeChannel];
+  const pattern = getActivePattern(state);
+  const steps = pattern.steps;
+  const pb = state.synth.getPlaybackState();
+  const isPlayingThisPattern = pb.playing && pb.patternIndex === state.activePattern;
+
+  paint(frame, rect, { bg: COLORS.bgDeep });
+
+  // Register full-panel scroll region FIRST so wheel works anywhere over the Piano Roll
+  const handleWheel = (dir: "up" | "down"): void => {
+    const step = !state.scaleLock && state.activeChannel !== 3 ? 2 : 1;
+    scrollPianoRoll(state, dir === "up" ? -step : step);
+  };
+  state.hitRegions.push({
+    rect,
+    onClick: () => {},
+    onScroll: handleWheel,
+  });
+
+  const allRows = getChannelRows(state);
+  const estGridRows = Math.max(1, rect.rows - 5);
+  state.pianoGridRows = estGridRows;
+  if (allRows.length > 0) {
+    state.cursorRow = Math.max(0, Math.min(allRows.length - 1, state.cursorRow));
+    const estMaxScroll = Math.max(0, allRows.length - estGridRows);
+    if (state.needsRegisterCenter) {
+      state.needsRegisterCenter = false;
+      state.scrollRow = Math.max(
+        0,
+        Math.min(estMaxScroll, state.cursorRow - Math.floor(estGridRows / 2)),
+      );
+    } else if (state.cursorRow < state.scrollRow) {
+      state.scrollRow = state.cursorRow;
+    } else if (state.cursorRow >= state.scrollRow + estGridRows) {
+      state.scrollRow = state.cursorRow - estGridRows + 1;
+    }
+    state.scrollRow = Math.max(0, Math.min(estMaxScroll, state.scrollRow));
+  }
+
+  const patchName = state.synth.describeChannelPatch(state.activeChannel);
+  const rangeBadge =
+    state.activeChannel !== 3 && allRows.length > 0
+      ? ` · ${midiToName(allRows[state.scrollRow])}–${midiToName(allRows[Math.min(allRows.length - 1, state.scrollRow + estGridRows - 1)])}`
+      : "";
+  const modeBadge =
+    state.activeChannel === 3
+      ? `DRUM KIT (${patchName})`
+      : state.scaleLock
+        ? `${patchName} · SCALE LOCK${rangeBadge}`
+        : `${patchName} · CHROMATIC${rangeBadge}`;
+  const boxTitle = ` ${pattern.id}: ${pattern.name} · CH${state.activeChannel + 1} ${ch.name} · ${modeBadge} `;
+  const inner = drawBox(frame.cells, rect, {
+    border: "rounded",
+    style: frame.styles.style({ fg: ch.color, bg: COLORS.bgDeep }),
+    title: boxTitle,
+    titleStyle: frame.styles.style({ fg: ch.color, bg: COLORS.bgDeep, bold: true }),
+  });
+
+  if (inner.rows < 5 || inner.columns < 20) return;
+
+  // Rows 0..1: Live Sheet-Music Score Ribbon & Pen Duration Palette
+  drawScoreRibbon(
+    frame,
+    { x: inner.x, y: inner.y, columns: inner.columns, rows: 2 },
+    state,
+  );
+
+  // Row 2: Step Ruler (1 · · · 2 · · · 3 · · · 4 · · ·)
+  const gridRows = Math.max(1, inner.rows - 3);
+  state.pianoGridRows = gridRows;
+  const hasScrollbar = allRows.length > gridRows;
+  const gutterW = state.activeChannel === 3 ? 13 : 8;
+  const gridX = inner.x + gutterW;
+  const availW = Math.max(steps, inner.columns - gutterW - (hasScrollbar ? 2 : 1));
+  const cellW = Math.max(2, Math.min(5, Math.floor(availW / steps)));
+  const rulerY = inner.y + 2;
+
+  text(
+    frame,
+    inner.x + 1,
+    rulerY,
+    state.activeChannel === 3 ? "#  DRUM    " : "# NOTE ",
+    { fg: COLORS.textMuted, bg: COLORS.bgHeader },
+  );
+  paint(frame, { x: gridX, y: rulerY, columns: cellW * steps, rows: 1 }, { bg: COLORS.bgHeader });
+
+  for (let s = 0; s < steps; s++) {
+    const sx = gridX + s * cellW;
+    const isBeat = s % 4 === 0;
+    const isPlayhead = isPlayingThisPattern && pb.step === s;
+    const isCursorCol = state.cursorStep === s;
+
+    let label: string;
+    if (isPlayhead) {
+      const padL = Math.floor((cellW - 1) / 2);
+      label = " ".repeat(padL) + "▼" + " ".repeat(Math.max(0, cellW - padL - 1));
+    } else if (isCursorCol && (state.inputMode === "pen" || state.inputMode === "rhythm")) {
+      const padL = Math.floor((cellW - 1) / 2);
+      const icon = state.inputMode === "rhythm" ? "♫" : "✎";
+      label = " ".repeat(padL) + icon + " ".repeat(Math.max(0, cellW - padL - 1));
+    } else if (isBeat) {
+      label = `${s / 4 + 1}`.padEnd(cellW, " ");
+    } else {
+      label = "·".padEnd(cellW, " ");
+    }
+
+    const style = isPlayhead
+      ? { fg: COLORS.bgDeep, bg: COLORS.accentGold, bold: true }
+      : isCursorCol
+        ? {
+            fg: COLORS.bgDeep,
+            bg: state.inputMode === "rhythm" ? COLORS.accentGold : COLORS.accentCyan,
+            bold: true,
+          }
+        : isBeat
+          ? { fg: COLORS.textMain, bg: COLORS.bgHeader, bold: true }
+          : { fg: COLORS.textMuted, bg: COLORS.bgHeader };
+
+    text(frame, sx, rulerY, label.slice(0, cellW), style);
+  }
+
+  // Rows 3..N: Piano Roll / Drum Grid
+  const gridY = inner.y + 3;
+
+  if (allRows.length === 0) return;
+  state.cursorRow = Math.max(0, Math.min(allRows.length - 1, state.cursorRow));
+  const maxScroll = Math.max(0, allRows.length - gridRows);
+  if (state.cursorRow < state.scrollRow) {
+    state.scrollRow = state.cursorRow;
+  } else if (state.cursorRow >= state.scrollRow + gridRows) {
+    state.scrollRow = state.cursorRow - gridRows + 1;
+  }
+  state.scrollRow = Math.max(0, Math.min(maxScroll, state.scrollRow));
+
+  const activeNotes = pattern.notes[state.activeChannel];
+  const ghostChannels: ChannelId[] =
+    state.showGhostNotes && state.activeChannel !== 3
+      ? ([0, 1, 2] as ChannelId[]).filter((id) => id !== state.activeChannel)
+      : [];
+
+  for (let r = 0; r < gridRows; r++) {
+    const rowIdx = state.scrollRow + r;
+    const y = gridY + r;
+
+    if (rowIdx >= allRows.length) {
+      paint(frame, { x: inner.x, y, columns: inner.columns, rows: 1 }, { bg: COLORS.bgDeep });
+      continue;
+    }
+
+    const pitch = allRows[rowIdx];
+    const isCursorRow = rowIdx === state.cursorRow;
+
+    // Left gutter: piano key or drum pen key + label
+    let gutterBg: `#${string}` = COLORS.bgPanel;
+    let gutterFg: `#${string}` = COLORS.textMain;
+    let gutterLabel = "";
+    let isRowRoot = false;
+
+    if (state.activeChannel === 3) {
+      const lane = DRUM_LANES[pitch] ?? DRUM_LANES[0];
+      gutterLabel = ` ${lane.id + 1}:${lane.penKey.toUpperCase()} ${lane.name.slice(0, 5).padEnd(5)} `;
+      gutterFg = lane.color;
+      gutterBg = isCursorRow ? COLORS.bgCursor : COLORS.bgPanel;
+    } else {
+      isRowRoot = isRootPitch(pitch, state.song.rootNote);
+      const inScale = isPitchInScale(pitch, state.song.rootNote, state.song.scale);
+      const black = isBlackKey(pitch);
+      const name = midiToName(pitch).padEnd(3, " ");
+      const deg =
+        state.inputMode === "pen"
+          ? scaleDegreeForMidi(pitch, state.penOctave, state.song.rootNote, state.song.scale)
+          : null;
+      const degPrefix = deg !== null ? `${deg} ` : isRowRoot ? "▸ " : "  ";
+      gutterLabel = ` ${degPrefix}${name} `;
+      gutterBg = isCursorRow
+        ? COLORS.bgCursor
+        : isRowRoot
+          ? COLORS.bgRowRoot
+          : black
+            ? "#0d1326"
+            : COLORS.bgPanel;
+      gutterFg = isCursorRow
+        ? COLORS.accentCyan
+        : deg !== null
+          ? isRowRoot
+            ? COLORS.accentGold
+            : COLORS.accentCyan
+          : isRowRoot
+            ? COLORS.accentGold
+            : inScale
+              ? COLORS.textMain
+              : COLORS.textMuted;
+    }
+
+    text(frame, inner.x, y, gutterLabel.slice(0, gutterW), {
+      fg: gutterFg,
+      bg: gutterBg,
+      bold: isCursorRow || isRowRoot,
+    });
+
+    state.hitRegions.push({
+      rect: { x: inner.x, y, columns: gutterW, rows: 1 },
+      onClick: () => {
+        state.cursorRow = rowIdx;
+        if (state.activeChannel !== 3) state.penRefMidi = pitch;
+        state.synth.triggerPreview(state.activeChannel, pitch, state.defaultNoteLen);
+        if (state.activeChannel === 3) {
+          setStatus(state, `Audition ${ch.name}: ${DRUM_LANES[pitch]?.name ?? "Drum"}`, "info");
+        } else {
+          const played = foldMidiToChipRange(state.song.chip, state.activeChannel, pitch);
+          const chipName = CHIP_ENGINE_MAP[state.song.chip]?.shortName ?? state.song.chip;
+          const noteSuffix =
+            played !== pitch ? ` (${chipName} 음역 한계 → ${midiToName(played)} 보정)` : "";
+          setStatus(state, `Audition ${ch.name}: ${midiToName(pitch)}${noteSuffix}`, "info");
+        }
+      },
+      onScroll: handleWheel,
+    });
+
+    const baseRowBg: `#${string}` =
+      state.activeChannel === 3
+        ? r % 2 === 0
+          ? COLORS.bgDeep
+          : COLORS.bgRowAlt
+        : isRowRoot
+          ? COLORS.bgRowRoot
+          : r % 2 === 0
+            ? COLORS.bgDeep
+            : COLORS.bgRowAlt;
+
+    for (let s = 0; s < steps; s++) {
+      const sx = gridX + s * cellW;
+      const isBeat = s % 4 === 0;
+      const isPlayhead = isPlayingThisPattern && pb.step === s;
+      const isPenCol =
+        (state.inputMode === "pen" || state.inputMode === "rhythm") && state.cursorStep === s;
+      const isCursor = isCursorRow && state.cursorStep === s;
+
+      const note = findNoteAt(activeNotes, s, pitch);
+
+      let ghostColor: `#${string}` | null = null;
+      if (!note && ghostChannels.length > 0) {
+        for (const gId of ghostChannels) {
+          if (findNoteAt(pattern.notes[gId], s, pitch)) {
+            ghostColor = state.song.channels[gId].dimColor;
+            break;
+          }
+        }
+      }
+
+      const cellBg: `#${string}` = isPlayhead
+        ? COLORS.bgPlayhead
+        : isPenCol
+          ? "#16243d"
+          : baseRowBg;
+
+      if (note) {
+        const isStart = note.step === s;
+        const isEnd = s === note.step + note.length - 1;
+        const noteColor =
+          state.activeChannel === 3 ? (DRUM_LANES[pitch]?.color ?? ch.color) : ch.color;
+
+        let glyph: string;
+        if (state.activeChannel === 3) {
+          glyph =
+            cellW >= 5 ? " ◆◆◆ " : cellW === 4 ? " ◆◆ " : cellW === 3 ? " ◆ " : "◆◆";
+        } else if (isStart && isEnd) {
+          glyph = "█".repeat(Math.max(1, cellW - 1)) + "╸";
+        } else if (isStart) {
+          glyph = "█".repeat(cellW);
+        } else if (isEnd) {
+          glyph = "▓".repeat(Math.max(1, cellW - 1)) + "╸";
+        } else {
+          glyph = "▓".repeat(cellW);
+        }
+
+        const isRhythmSelectedNote =
+          state.inputMode === "rhythm" &&
+          state.cursorStep >= note.step &&
+          state.cursorStep < note.step + note.length;
+
+        const style = isRhythmSelectedNote
+          ? { fg: COLORS.bgDeep, bg: COLORS.accentGold, bold: true }
+          : isCursor
+            ? { fg: COLORS.bgDeep, bg: COLORS.textMain, bold: true }
+            : isPlayhead
+              ? { fg: COLORS.textMain, bg: noteColor, bold: true }
+              : { fg: noteColor, bg: cellBg, bold: isStart };
+
+        text(frame, sx, y, glyph.slice(0, cellW), style);
+      } else if (ghostColor) {
+        const glyph = cellW >= 3 ? "┄".repeat(cellW - 1) + " " : "┄".repeat(cellW);
+        const style = isCursor
+          ? { fg: COLORS.textMain, bg: COLORS.bgCursor, bold: true }
+          : { fg: ghostColor, bg: cellBg };
+        text(frame, sx, y, glyph, style);
+      } else {
+        let emptyGlyph: string;
+        if (isCursor) {
+          emptyGlyph = cellW >= 3 ? "[·]".padEnd(cellW, " ") : "[]";
+        } else if (isBeat) {
+          emptyGlyph = "│" + " ".repeat(cellW - 1);
+        } else {
+          emptyGlyph = "·" + " ".repeat(cellW - 1);
+        }
+        const style = isCursor
+          ? { fg: COLORS.accentCyan, bg: COLORS.bgCursor, bold: true }
+          : isPlayhead
+            ? { fg: COLORS.accentGold, bg: cellBg }
+            : { fg: (isBeat ? COLORS.textBeat : "#26324d") as `#${string}`, bg: cellBg };
+
+        text(frame, sx, y, emptyGlyph.slice(0, cellW), style);
+      }
+
+      const stepIdx = s;
+      state.hitRegions.push({
+        rect: { x: sx, y, columns: cellW, rows: 1 },
+        onClick: (_mx, _my, button) => {
+          state.cursorStep = stepIdx;
+          state.cursorRow = rowIdx;
+          if (state.activeChannel !== 3) state.penRefMidi = pitch;
+          const existing = findNoteAt(pattern.notes[state.activeChannel], stepIdx, pitch);
+          if (button === "right") {
+            if (existing) {
+              state.undo.push(state.song);
+              toggleNoteInPattern(
+                pattern,
+                state.activeChannel,
+                stepIdx,
+                pitch,
+                state.defaultNoteLen,
+              );
+              setStatus(state, "Note erased", "info");
+            }
+            return;
+          }
+          state.undo.push(state.song);
+          const res = toggleNoteInPattern(
+            pattern,
+            state.activeChannel,
+            stepIdx,
+            pitch,
+            state.defaultNoteLen,
+          );
+          if (res.added) {
+            state.lastWrittenStep = stepIdx;
+            state.lastWrittenPitch = pitch;
+            state.synth.triggerPreview(state.activeChannel, pitch, state.defaultNoteLen);
+            if (state.activeChannel === 3) {
+              setStatus(
+                state,
+                `Placed ${DRUM_LANES[pitch]?.name ?? "Drum"} @ step ${stepIdx + 1}`,
+                "ok",
+              );
+            } else {
+              const played = foldMidiToChipRange(state.song.chip, state.activeChannel, pitch);
+              const chipName = CHIP_ENGINE_MAP[state.song.chip]?.shortName ?? state.song.chip;
+              const foldHint =
+                played !== pitch ? ` (${chipName} → ${midiToName(played)} 보정)` : "";
+              setStatus(state, `Placed ${midiToName(pitch)} @ step ${stepIdx + 1}${foldHint}`, "ok");
+            }
+          } else {
+            setStatus(state, `Removed note @ step ${stepIdx + 1}`, "info");
+          }
+        },
+        onScroll: handleWheel,
+      });
+    }
+  }
+
+  // Drum channel helpful studio guide strip below the 8 drum rows
+  if (state.activeChannel === 3 && gridRows > allRows.length + 2) {
+    const tipY = gridY + allRows.length + 1;
+    const rule = "─".repeat(Math.max(1, inner.columns - 2));
+    text(frame, inner.x + 1, tipY, rule, { fg: COLORS.border, bg: COLORS.bgDeep });
+    text(
+      frame,
+      inner.x + 2,
+      tipY + 1,
+      "DRUM PEN: Type 1-7 or K S C T H O L X · Shift+Letter stacks · [0] Rest · [Bksp] Erase",
+      { fg: COLORS.accentGreen, bg: COLORS.bgDeep },
+      { x: inner.x, y: tipY + 1, columns: inner.columns, rows: 1 },
+    );
+    if (tipY + 2 < gridY + gridRows) {
+      text(
+        frame,
+        inner.x + 2,
+        tipY + 2,
+        "Commands: [0] Rest · [Bksp] Erase · [Ctrl+R] Generate Groove · [Ctrl+M] Drum MML · [Ctrl+I] Chip",
+        { fg: COLORS.textMuted, bg: COLORS.bgDeep },
+        { x: inner.x, y: tipY + 2, columns: inner.columns, rows: 1 },
+      );
+    }
+  }
+
+  // Right-edge pitch scrollbar with clickable ▲/▼ arrows & proportional thumb
+  if (hasScrollbar) {
+    const sbX = inner.x + inner.columns - 1;
+    const canUp = state.scrollRow > 0;
+    const canDown = state.scrollRow < maxScroll;
+
+    text(frame, sbX, gridY, "▲", {
+      fg: canUp ? COLORS.accentCyan : COLORS.textBeat,
+      bg: COLORS.bgDeep,
+      bold: canUp,
+    });
+    state.hitRegions.push({
+      rect: { x: sbX, y: gridY, columns: 1, rows: 1 },
+      onClick: () => {
+        scrollPianoRoll(state, -3);
+      },
+      onScroll: handleWheel,
+    });
+
+    if (gridRows >= 2) {
+      const botY = gridY + gridRows - 1;
+      text(frame, sbX, botY, "▼", {
+        fg: canDown ? COLORS.accentCyan : COLORS.textBeat,
+        bg: COLORS.bgDeep,
+        bold: canDown,
+      });
+      state.hitRegions.push({
+        rect: { x: sbX, y: botY, columns: 1, rows: 1 },
+        onClick: () => {
+          scrollPianoRoll(state, 3);
+        },
+        onScroll: handleWheel,
+      });
+    }
+
+    const trackLen = gridRows - 2;
+    if (trackLen > 0) {
+      const thumbLen = Math.max(1, Math.round((gridRows / allRows.length) * trackLen));
+      const thumbStart =
+        maxScroll > 0
+          ? Math.round((state.scrollRow / maxScroll) * Math.max(0, trackLen - thumbLen))
+          : 0;
+      for (let i = 0; i < trackLen; i++) {
+        const isThumb = i >= thumbStart && i < thumbStart + thumbLen;
+        text(frame, sbX, gridY + 1 + i, isThumb ? "┃" : "│", {
+          fg: isThumb ? COLORS.accentCyan : COLORS.border,
+          bg: COLORS.bgDeep,
+        });
+      }
+    }
+  }
+}
