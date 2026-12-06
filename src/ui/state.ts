@@ -1,6 +1,6 @@
 import type { AudioEngine } from "../audio/engine.ts";
 import type { ChipSynth, PlayMode } from "../audio/synth.ts";
-import type { Messages } from "../i18n/index.ts";
+import type { Locale, Messages } from "../i18n/index.ts";
 import type { PitchRelation } from "../model/notation.ts";
 import { UndoStack } from "../model/project.ts";
 import { getVisiblePitches } from "../model/theory.ts";
@@ -13,11 +13,12 @@ import {
 } from "../model/types.ts";
 import type { HitRegion } from "./theme.ts";
 
-export type DialogKind = "songs" | "scale" | "chip" | "mml" | "rename" | "help" | "unsaved";
+export type DialogKind = "songs" | "scale" | "chip" | "mml" | "rename" | "help" | "unsaved" | "language";
 export type InputMode = "pen" | "rhythm" | "grid";
 export type UnsavedAction = "quit" | "open";
 
 export interface AppState {
+  locale: Locale;
   readonly messages: Messages;
   song: Song;
   synth: ChipSynth;
@@ -68,6 +69,7 @@ export interface AppState {
   onQuit?: () => void;
   openMmlDialog?: () => void;
   selectChip?: (id: ChipEngineId) => void;
+  selectLocale?: (locale: Locale) => void;
   transposeKey?: (semitones: number) => void;
   toggleRhythmMode?: () => void;
   requestQuit?: () => void;

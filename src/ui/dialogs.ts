@@ -1,5 +1,6 @@
 import path from "node:path";
 import { center, Dialog, type Frame, Input, inset, Listbox, paint, ScrollArea, split, text, truncate, widthOf, wrap } from "tui";
+import { isLocale } from "../i18n/index.ts";
 import { parseMmlToNotes } from "../model/notation.ts";
 import { SONG_PRESETS } from "../model/presets.ts";
 import { loadSongFromFile } from "../model/project.ts";
@@ -34,7 +35,66 @@ export function drawActiveDialog(frame: Frame, state: AppState): void {
     case "unsaved":
       drawUnsavedDialog(frame, state);
       break;
+    case "language":
+      drawLanguageDialog(frame, state);
+      break;
   }
+}
+
+function drawLanguageDialog(frame: Frame, state: AppState): void {
+  const m = state.messages.language;
+  const items = [
+    { value: "en", label: "English" },
+    { value: "ko", label: "한국어" },
+  ].map(({ value, label }) => ({
+    value,
+    label: `${value === state.locale ? "●" : "○"} ${label}`,
+  }));
+  const modalW = Math.max(1, Math.min(48, frame.rect.columns - 4));
+  const modalH = Math.max(1, Math.min(7, frame.rect.rows));
+  const modalRect = center(frame.rect, modalW, modalH);
+  const ambiguousWidth = frame.cells.ambiguousWidth;
+
+  Dialog.Root(
+    frame,
+    {
+      id: "language-dialog",
+      open: true,
+      title: ` ${m.title} `,
+      onOpenChange: (open) => {
+        if (!open) state.dialog = null;
+      },
+    },
+    (dlg) => {
+      Dialog.Content(dlg, modalRect, (content) => {
+        paint(frame, content.rect, { bg: COLORS.bgPanel });
+        const inner = inset(content.rect, [0, 1]);
+        const [list, , footer] = split(inner, "rows", [2, -1, 1]);
+        Listbox.Root(
+          frame,
+          {
+            id: `language-list-${state.locale}`,
+            items,
+            defaultHighlighted: state.locale,
+            onValueChange: (choice) => {
+              if (!isLocale(choice)) return;
+              state.dialog = null;
+              state.selectLocale?.(choice);
+            },
+          },
+          (lb) => Listbox.Content(lb, list),
+        );
+        text(
+          frame,
+          footer.x,
+          footer.y,
+          truncate(m.hint, footer.columns, "…", ambiguousWidth),
+          { fg: COLORS.textMuted, bg: COLORS.bgPanel },
+          footer,
+        );
+      });
+    },
+  );
 }
 
 function drawUnsavedDialog(frame: Frame, state: AppState): void {
@@ -556,6 +616,7 @@ function drawHelpDialog(frame: Frame, state: AppState): void {
   ];
   const controls = [
     ["Space", m.playback],
+    ["F5", m.language],
     ["V", m.grid],
     ["Tab / F1..F4", m.channel],
     ["I / Ctrl+I", m.chip],

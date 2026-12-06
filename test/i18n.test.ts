@@ -52,6 +52,50 @@ describe("CLI language option", () => {
   });
 });
 
+describe("TUI language picker", () => {
+  it("switches in either direction without changing the song or editor mode", (t) => {
+    const ctrl = createChip1App({ initialSong: createBlankSong(), headlessAudio: true });
+    t.after(() => ctrl.dispose());
+    const app = createTestApp({ ...ctrl.options, columns: 52, rows: 24 });
+    const click = (label: string) => {
+      const target = app.find(label);
+      assert.ok(target, `Visible target: ${label}`);
+      app.click(target.x, target.y);
+    };
+
+    app.press("f5");
+    assert.ok(app.find("English") && app.find("한국어"));
+    app.press("escape");
+    assert.equal(ctrl.state.dialog, null);
+    assert.equal(ctrl.state.locale, "en");
+
+    app.type("1");
+    const song = JSON.stringify(ctrl.state.song);
+    assert.equal(ctrl.isDirty(), true);
+
+    click("[EN]");
+    click("한국어");
+    assert.equal(ctrl.state.locale, "ko");
+    assert.ok(app.find("[KO]") && app.find("✎ 음정"));
+
+    const newSession = createChip1App({ headlessAudio: true });
+    t.after(() => newSession.dispose());
+    assert.equal(newSession.state.locale, "en", "a new session keeps the default");
+
+    app.type("b");
+    assert.equal(ctrl.state.inputMode, "rhythm");
+    assert.match(ctrl.state.statusText, /박자 모드/);
+
+    click("[KO]");
+    click("English");
+    assert.equal(ctrl.state.locale, "en");
+    assert.ok(app.find("[EN]") && app.find("♫ Rhythm"));
+    assert.equal(ctrl.state.inputMode, "rhythm");
+    assert.equal(JSON.stringify(ctrl.state.song), song);
+    assert.equal(ctrl.isDirty(), true);
+  });
+});
+
 const uiCopy = {
   en: {
     pitch: "✎ Pitch",

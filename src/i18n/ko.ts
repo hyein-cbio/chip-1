@@ -19,6 +19,11 @@ export const ko = {
   -h, --help             이 도움말 표시`,
     invalidLanguage: "--lang에는 en 또는 ko를 지정하세요.",
   },
+  language: {
+    title: "언어",
+    hint: "클릭 또는 Enter로 선택 · Esc 취소",
+    changed: "이번 실행의 언어를 바꿨습니다.",
+  },
   footer: {
     pen: "Space 재생 · 1–7 음 / 0 쉼표 · B 박자 · Ctrl+C 종료",
     rhythm: "Space 재생 · qasdf 박자 · ←→ 이동 · B 음정 · Ctrl+C 종료",
@@ -61,6 +66,7 @@ export const ko = {
     octave: "첫 음의 옥타브 내리기 / 올리기",
     erase: "지우고 되감기. 박자 모드에서는 이전 음으로 이동",
     playback: "재생 / 일시정지",
+    language: "화면 언어 변경",
     grid: "음정 모드와 피아노 롤 전환",
     channel: "채널 선택 (리드/화음/베이스/드럼)",
     chip: "사운드 칩 선택 (NES/GB/FM/SID)",

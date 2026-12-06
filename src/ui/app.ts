@@ -125,6 +125,18 @@ function drawTopBar(
   text(frame, x, y, brand, { fg: COLORS.accentCyan, bg: COLORS.bgHeader, bold: true });
   x += brand.length + 2;
 
+  const languageLabel = state.locale === "ko" ? "[KO]" : "[EN]";
+  if (x + languageLabel.length <= maxX) {
+    text(frame, x, y, languageLabel, { fg: COLORS.accentCyan, bg: COLORS.bgSelected, bold: true });
+    state.hitRegions.push({
+      rect: { x, y, columns: languageLabel.length, rows: 1 },
+      onClick: (_mx, _my, button) => {
+        if (button === "left") state.dialog = "language";
+      },
+    });
+    x += languageLabel.length + 2;
+  }
+
   const titleText = truncate(state.song.title, 18, "…", frame.cells.ambiguousWidth);
   const titleWidth = Math.max(4, widthOf(titleText, frame.cells.ambiguousWidth));
   text(frame, x, y, titleText, { fg: COLORS.textMain, bg: COLORS.bgHeader, bold: true });
@@ -731,7 +743,10 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
 
   const locale = config.locale ?? DEFAULT_LOCALE;
   const state: AppState = {
-    messages: getMessages(locale),
+    locale,
+    get messages() {
+      return getMessages(this.locale);
+    },
     song: initialSong,
     synth,
     audio,
@@ -1088,6 +1103,10 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
   };
 
   state.selectChip = selectChip;
+  state.selectLocale = (choice) => {
+    state.locale = choice;
+    setStatus(state, state.messages.language.changed, "ok");
+  };
   state.openMmlDialog = openMmlDialog;
   state.transposeKey = transposeKey;
   state.toggleRhythmMode = toggleRhythmMode;
@@ -1308,6 +1327,10 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     }
 
     // 3. Function & Navigation Keys
+    if (key.name === "f5") {
+      state.dialog = "language";
+      return true;
+    }
     if (key.name === "f1") {
       selectChannel(0);
       return true;

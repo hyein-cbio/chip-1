@@ -17,6 +17,11 @@ Options:
   -h, --help             Show this help message`,
     invalidLanguage: "--lang requires either en or ko.",
   },
+  language: {
+    title: "Language",
+    hint: "Click or Enter to select · Esc Cancel",
+    changed: "Language changed for this session.",
+  },
   footer: {
     pen: "Space Play · 1–7 Notes / 0 Rest · B Rhythm · Ctrl+C Quit",
     rhythm: "Space Play · qasdf Durations · ←→ Move · B Pitch · Ctrl+C Quit",
@@ -59,6 +64,7 @@ Options:
     octave: "Lower / raise the starting octave",
     erase: "Erase and rewind; in Rhythm mode, go back one note",
     playback: "Play / pause",
+    language: "Change the interface language",
     grid: "Switch between Pitch and piano-roll Grid modes",
     channel: "Select a channel (Lead/Harm/Bass/Drums)",
     chip: "Choose a sound chip (NES/GB/FM/SID)",
