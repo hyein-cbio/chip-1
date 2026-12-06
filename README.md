@@ -35,7 +35,8 @@ Write melodies the way you hum or jot them down on paper using **relative scale 
   - **Dotted (`×1.5`)**: **`Option + f/d/s/a/q`** OR **`Shift + F/D/S/A/Q`** (or **`.`**).
 - **`B` — 2-Pass Rhythm Mode (Pitch Mode ↔ Rhythm Mode)**:
   1. Type notes and rests quickly in Pitch Mode (e.g., `17654321` or `12305`).
-  2. Press **`B`** to rewind to Note #1 and stamp beat durations (`s`, `Option+a`, `q`, `Shift+S`, `d`…) — notes and rests reflow automatically across patterns (`P1 → P2 → …`) and switch to Song Playback Mode.
+  2. Press **`B`** to return to the start of the phrase. Each duration key (`s`, `Option+a`, `q`, `Shift+S`, `d`…) sets the current item’s length and advances to the next. If the phrase spans multiple patterns, CHIP-1 switches to Song mode so you can hear it across pattern boundaries.
+  3. Use `←` / `→` to move between notes and rests, `Home` / `End` to jump to the first or last item, and `0` to insert a rest before the current item. Press `B` again to return to Pitch mode.
 - **Navigation, Transpose & Editing**:
   - **Mouse Wheel / Trackpad Scroll** (or `PageUp`/`PageDown` or right-edge `▲`/`▼`): Scroll visible Piano Roll octaves smoothly.
   - **`Option+↑` / `Option+↓`** (or top-bar `[-] KEY [+]`) : Live key modulation/transposition.
@@ -43,16 +44,44 @@ Write melodies the way you hum or jot them down on paper using **relative scale 
   - **Drum Pen (`CH4`)**: `1`–`7` or `K`ick, `S`nare, `C`lap, `T`om, `H`iHat, `O`penH, `L`aser, `X`Crash (`Shift+Letter` stacks).
   - **`Ctrl+M`**: MML Score Editor · **`V`**: Toggle PEN ↔ GRID mode · **`Ctrl+C` / `Ctrl+X` / `Ctrl+Q` / `[×]`**: Quit.
 
-> **Note:** parts of the in-app UI (mode badges, status messages and the help screen) are currently in Korean.
+## Piano Roll and Channel Controls
+
+- **Select a channel:** `F1` Lead, `F2` Harmony, `F3` Bass, `F4` Drums. `Tab` / `Shift+Tab` cycles forward or backward.
+- **Edit the grid:** Press `V` to enter Grid mode. Move with the arrow keys; press `Enter` to add or remove a note, or `J` to preview the pitch without writing it. On a melodic channel, `,` / `.` shortens or lengthens the note under the cursor by one step (or changes the default length if the cell is empty). You can also left-click a grid cell to toggle a note or right-click to erase it.
+- **Set the key and scale:** `Ctrl+K` opens the key/scale picker without transposing existing notes. `Ctrl+L` switches the piano roll between scale notes and all 12 semitones. `Ctrl+G` shows or hides faint notes from the other melodic channels. In Grid mode, `Shift+↑` / `Shift+↓` transposes only the selected melodic channel in the current pattern by one semitone.
+- **Listen to individual parts:** Click `[M]` to mute a channel or `[S]` to solo it. In Grid mode, `M` mutes and `S` solos the selected channel. `Ctrl+W` cycles patches (including drum kits on CH4); `Ctrl+D` cycles the pulse duty on CH1 or CH2.
+- **Tempo and swing:** `(` / `)` changes the tempo by 4 BPM. Click `SWING` in the sidebar to cycle through the swing settings. Press `?` to open the in-app shortcut guide.
+
+## Automatic Accompaniment and Arpeggios
+
+- **Generate accompaniment notes — `F2` → `Ctrl+R`.** Pick a pattern with `[` / `]`, then select CH2 (HARMONY) and generate a riff. CHIP-1 writes eighth- or sixteenth-note arpeggios based on the song's key and scale; it doesn't analyze the lead melody to choose chords. Press `Space` to listen. **This replaces the notes on CH2 in the current pattern only.** Press `Ctrl+R` again for another take or `Ctrl+Z` to undo.
+- **Arpeggiate existing notes — `Ctrl+W`.** Select CH1 (LEAD) or CH2 (HARMONY) and press `Ctrl+W` repeatedly to cycle the patch. `arp+` plays a major triad from each note (C → E → G); `arp-` plays a minor triad (C → E♭ → G). This changes playback for the whole channel without adding any notes to the piano roll. Try a long note to hear the effect clearly. On NES 2A03, the patch name includes `arp+` or `arp-`.
+
+`Ctrl+R` also works on other channels: CH1 generates a lead riff, CH3 a bass line, and CH4 a drum groove. It replaces the selected channel’s notes in the current pattern.
+
+To try generating accompaniment on a blank song, run `npm start -- --preset blank`, then press `F1`, type `a1235`, and press `F2` → `Ctrl+R` → `Space`.
+
+## Patterns and Song Order
+
+- **Playback:** `Space` plays or pauses. `Ctrl+P` switches between **Pattern** mode (loop the selected pattern) and **Song** mode (follow the `ORDER` list). Use `[` / `]` to select a pattern to edit; selecting it does not add it to `ORDER`.
+- **Arrange a song:** `Ctrl+A` appends the selected pattern to `ORDER` (up to 32 slots). Add a pattern more than once to repeat it. The `ORDER` buttons `[+]` / `[-]` append the selected pattern or remove the last slot. In Grid mode, `Shift+A` also removes the last slot; right-click an `ORDER` slot to remove that entry instead. Removing an entry does not delete its pattern.
+- **Copy, clear, and undo:** In Grid mode, lowercase `c` copies all channels’ notes to the next pattern (wrapping to the first after the last), replacing the destination’s notes. `Shift+C` clears only the selected channel in the current pattern. Use `Ctrl+Z` to undo and `Ctrl+Y` to redo these edits.
 
 ## Saving, Safety & Limits
 
+- **Open or rename a song:** `Ctrl+O` (or `[SONGS]`) lists presets, including Blank Canvas, and saved songs in `songs/`. `Ctrl+N` edits the song title.
 - **Unsaved changes are never dropped silently**: quitting (or opening another song) with unsaved edits asks to *Save*, *Discard* or *Cancel*. Pressing `Ctrl+C` again inside that prompt force-quits, but writes a `songs/<title>-recovered.chip.json` copy first.
 - **`Ctrl+S`** saves to `songs/<title>.chip.json` (Unicode titles are kept). Saving re-uses the file the song was opened from; it never overwrites a *different* song — a free name like `<title>-2.chip.json` is picked instead. Writes are atomic. WAV / Web Score exports replace the previous export of the same title and say so in the status bar.
 - **Song files are treated as untrusted input**: `.chip.json` files are validated and clamped on load (unknown chips/scales, out-of-range notes, oversized files and control / bidi characters are rejected or stripped).
 - **Max 16 patterns**: Pitch Mode stops at the end of `P16` (move the cursor or `Backspace` to overwrite), and Rhythm Mode refuses a stamp that would push notes past `P16` instead of deleting them.
-- **MML editor** (`Ctrl+M`) round-trips any monophonic bar losslessly (odd lengths and cross-bar notes are written as ties, e.g. `c4&c16`); confirming without edits leaves the bar untouched.
+- **MML editor** (`Ctrl+M`) opens the current pattern’s selected channel as text. For a melodic channel, try `o5 l8 c d e g` (octave 5, eighth notes); `r` is a rest and `&` ties lengths (for example, `c4&c16`). On CH4, enter space-separated drum steps: `k+h . h . s+h . h . k+h . h . s+h . o .` uses `+` to stack hits and `.` for a rest. `Enter` applies changes to the selected channel only; confirming unchanged text leaves the bar untouched.
 - **Hardware panning**: Game Boy and YM2612 hard-pan a channel when its pan is beyond ±0.5 (as the real chips do); NES, SID and YM2413 are mono chips, so pan applies to the hybrid drum layer only.
+
+## Exporting WAV and Web Scores
+
+- **WAV — `Ctrl+E` or `[WAV]`:** Exports the selected pattern in Pattern mode or the full `ORDER` in Song mode. The TUI writes `exports/<title>.wav` in the current working directory.
+- **Web Score — `Ctrl+F` or `[SCORE]`:** Always exports the full `ORDER` as a standalone VexFlow HTML file at `exports/<title>.score.html`, with chip audio embedded by default. The file works offline in a browser. Use the playback controls or click a bar to start there.
+- **Web Score toolbar:** Switch between Paper and Neon, choose scale-degree or note-name labels, show or hide parts, and set the number of bars per line. Download the score as SVG or use the print button to print or save a PDF through the browser. Hiding parts changes the displayed score, not the embedded audio mix.
 
 ## Quick Start
 
@@ -60,25 +89,26 @@ Requires **Node.js 24+**.
 
 ```bash
 npm install
-npm run build:audio   # compiles low-latency macOS CoreAudio streamer (auto-built on launch if omitted)
 npm start
 ```
 
-Audio output uses the bundled CoreAudio streamer on macOS, then `ffplay`, then `aplay` (Linux); without any of them CHIP-1 keeps playing visually.
+On macOS, CHIP-1 tries to build its low-latency CoreAudio helper on first launch if `clang` is available. You can also build it yourself with `npm run build:audio`. If CoreAudio is unavailable, CHIP-1 tries `ffplay`, then `aplay` on Linux. Without an audio backend, CHIP-1 falls back to silent playback.
 
 ### CLI Options
 
 ```bash
-node src/index.ts                             # Start with Overworld Quest (NES 2A03)
-node src/index.ts --preset c64                # overworld | lullaby | neon | boss | c64 | blank
-node src/index.ts --chip ym2413               # nes | gameboy | ym2413 | sid | ym2612 | dsp
-node src/index.ts --export-wav out.wav            # Render song through its real chip to WAV and exit
-node src/index.ts --export-score out.html         # Export interactive VexFlow Web Score (HTML + embedded chip audio, offline, strict CSP)
+node src/index.ts                                      # Start with Overworld Quest (NES 2A03)
+node src/index.ts --preset c64                         # overworld | lullaby | neon | boss | c64 | blank
+node src/index.ts --chip ym2413                        # nes | gameboy | ym2413 | sid | ym2612 | dsp
+node src/index.ts songs/my-song.chip.json              # Open a saved song by path
+node src/index.ts songs/my-song.chip.json --export-wav out.wav
 node src/index.ts --export-score out.html --theme neon --no-audio
-node src/index.ts --headless                      # Visual-only mode without system audio
-node src/index.ts --lang ko                       # Start with Korean interface text
-node src/index.ts --help --lang ko                # Show CLI help in Korean
+node src/index.ts --headless                           # Run without system audio
+node src/index.ts --lang ko                            # Start with Korean interface text
+node src/index.ts --help --lang ko                     # Show CLI help in Korean
 ```
+
+CLI exports run without opening the TUI and use the full song order. `--theme` sets the starting Web Score theme (`paper` by default); `--no-audio` omits the embedded audio and playback controls.
 
 ### Interface Language
 
