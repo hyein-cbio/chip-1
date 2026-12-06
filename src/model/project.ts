@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { MAX_SONG_FILE_BYTES, normalizeSong, SongFormatError, stripUnsafeText } from "./songSchema.ts";
+import { MAX_SONG_FILE_BYTES, normalizeSong, SongFormatError } from "./songSchema.ts";
 import { cloneSong, type ChannelId, type Note, type Pattern, type Song } from "./types.ts";
 
 export class UndoStack {
@@ -201,13 +201,13 @@ export function saveRecoveryCopy(song: Song, dir = path.resolve("songs")): strin
 export function loadSongFromFile(filePath: string): Song {
   const size = fs.statSync(filePath).size;
   if (size > MAX_SONG_FILE_BYTES) {
-    throw new SongFormatError(`Invalid CHIP-1 song file: ${stripUnsafeText(filePath)} (file too large: ${size} bytes)`);
+    throw new SongFormatError(`Invalid CHIP-1 song file: ${filePath} (file too large: ${size} bytes)`);
   }
   try {
     return normalizeSong(JSON.parse(fs.readFileSync(filePath, "utf8")));
   } catch (err) {
-    const reason = stripUnsafeText(err instanceof Error ? err.message : String(err));
-    throw new SongFormatError(`Invalid CHIP-1 song file: ${stripUnsafeText(filePath)} (${reason})`);
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new SongFormatError(`Invalid CHIP-1 song file: ${filePath} (${reason})`);
   }
 }
 

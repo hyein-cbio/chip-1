@@ -4,7 +4,7 @@ import { isLocale } from "../i18n/index.ts";
 import { parseMmlToNotes } from "../model/notation.ts";
 import { SONG_PRESETS } from "../model/presets.ts";
 import { loadSongFromFile } from "../model/project.ts";
-import { MAX_TITLE_LENGTH, sanitizeText } from "../model/songSchema.ts";
+import { MAX_TITLE_LENGTH, sanitizeText, stripUnsafeText } from "../model/songSchema.ts";
 import { keyScaleLabel, NOTE_NAMES, SCALES } from "../model/theory.ts";
 import { CHIP_ENGINES, type ChipEngineId, type ScaleId, type Song } from "../model/types.ts";
 import { focusChannelRegister, getActivePattern, setStatus, type AppState } from "./state.ts";
@@ -405,7 +405,7 @@ function drawSongsDialog(frame: Frame, state: AppState): void {
               } catch (err) {
                 setStatus(
                   state,
-                  `Load error: ${err instanceof Error ? err.message : String(err)}`,
+                  `Load error: ${stripUnsafeText(err instanceof Error ? err.message : String(err))}`,
                   "warn",
                 );
               }

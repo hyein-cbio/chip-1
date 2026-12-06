@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, it, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import { createTestApp } from "tui";
+import { createBlankSong } from "../src/model/presets.ts";
+import { stripUnsafeText } from "../src/model/songSchema.ts";
+import { createChip1App } from "../src/ui/app.ts";
+
+const entrypoint = fileURLToPath(new URL("../src/index.ts", import.meta.url));
+const unsafeOutput = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/;
+
+function testHome(t: TestContext): string {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "chip1-terminal-output-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  return home;
+}
+
+const configEnv = (home: string) => ({ HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, "xdg") });
+const cli = (home: string, ...args: string[]) =>
+  spawnSync(process.execPath, [entrypoint, ...args], {
+    env: { ...process.env, ...configEnv(home) },
+    encoding: "utf8",
+    timeout: 5_000,
+  });
+
+describe("Terminal output sanitization", () => {
+  it("strips unsafe characters and optionally preserves newlines", () => {
+    const text = "Boss! 한글 /tmp/a b.chip.json";
+    const unsafe = `${String.fromCharCode(1, 7, 127, 133)}${text}`;
+    assert.equal(stripUnsafeText(unsafe), text);
+    assert.equal(stripUnsafeText(`before\n${String.fromCharCode(1, 7, 127, 133)}after`, true), "before\nafter");
+    assert.equal(stripUnsafeText(`before\nafter`), "beforeafter");
+  });
+
+  it("sanitizes malformed song errors printed by the CLI", (t) => {
+    const home = testHome(t);
+    const file = path.join(home, "broken.chip.json");
+    fs.writeFileSync(file, `${String.fromCharCode(1, 7)} not json`);
+
+    const result = cli(home, file);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Invalid CHIP-1 song file/);
+    assert.match(result.stderr, /broken\.chip\.json/);
+    assert.doesNotMatch(result.stderr, unsafeOutput);
+  });
+
+  it("sanitizes nonexistent file paths in CLI errors", (t) => {
+    const home = testHome(t);
+    const missing = path.join(home, `missing${String.fromCharCode(7)}.chip.json`);
+
+    const result = cli(home, missing);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /ENOENT/);
+    assert.match(result.stderr, /missing/);
+    assert.doesNotMatch(result.stderr, unsafeOutput);
+  });
+
+  it("sanitizes song load errors shown in the TUI status", async (t) => {
+    const dir = testHome(t);
+    fs.writeFileSync(path.join(dir, "broken.chip.json"), `${String.fromCharCode(1, 7)} not json`);
+    const ctrl = createChip1App({ initialSong: createBlankSong(), headlessAudio: true, saveDir: dir });
+    t.after(() => ctrl.dispose());
+    await ctrl.initChip();
+    const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+
+    app.press("ctrl+o");
+    assert.equal(ctrl.state.dialog, "songs");
+    assert.ok(app.find("♪ Saved: broken.chip.json"));
+    app.press("end");
+    app.press("enter");
+
+    assert.match(ctrl.state.statusText, /^Load error/);
+    assert.doesNotMatch(ctrl.state.statusText, /[\u0000-\u001f\u007f-\u009f]/);
+  });
+});

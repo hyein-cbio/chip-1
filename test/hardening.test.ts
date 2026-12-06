@@ -17,7 +17,7 @@ import { channelToMml, parseMmlToNotes } from "../src/model/notation.ts";
 import { createBlankSong, createOverworldQuest } from "../src/model/presets.ts";
 import { listSavedSongs, loadSongFromFile, saveSongToFile, slugifyTitle } from "../src/model/project.ts";
 import { flattenChannelNotes, RhythmOverflowError, stampRhythmOnEvent } from "../src/model/rhythmPass.ts";
-import { MAX_SONG_FILE_BYTES, normalizeSong, SongFormatError, stripUnsafeText } from "../src/model/songSchema.ts";
+import { normalizeSong, SongFormatError } from "../src/model/songSchema.ts";
 import {
   type ChipEngineId,
   createDefaultChannels,
@@ -171,50 +171,6 @@ describe("Untrusted song files", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
-  });
-
-  it("strips unsafe terminal characters from malformed song load errors", () => {
-    const baseDir = tmpDir("chip1-bad-song-");
-    try {
-      const dir = path.join(baseDir, "bad\u0001dir");
-      fs.mkdirSync(dir);
-      const file = path.join(dir, "broken.chip.json");
-      fs.writeFileSync(file, `{"title": "\u001b[2J\u0007\u009b oops`);
-
-      assert.throws(() => loadSongFromFile(file), (err: unknown) => {
-        assert.ok(err instanceof SongFormatError);
-        assert.ok(err.message.startsWith("Invalid CHIP-1 song file"));
-        assert.doesNotMatch(err.message, /[\u0000-\u001f\u007f-\u009f]/);
-        return true;
-      });
-    } finally {
-      fs.rmSync(baseDir, { recursive: true, force: true });
-    }
-  });
-
-  it("strips unsafe terminal characters from file-too-large errors", () => {
-    const dir = tmpDir("chip1-large-song-");
-    try {
-      const file = path.join(dir, "too\u0001large.chip.json");
-      fs.closeSync(fs.openSync(file, "w"));
-      fs.truncateSync(file, MAX_SONG_FILE_BYTES + 1);
-
-      assert.throws(() => loadSongFromFile(file), (err: unknown) => {
-        assert.ok(err instanceof SongFormatError);
-        assert.ok(err.message.includes("file too large"));
-        assert.doesNotMatch(err.message, /[\u0000-\u001f\u007f-\u009f]/);
-        return true;
-      });
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("strips unsafe terminal characters without changing other text", () => {
-    assert.equal(
-      stripUnsafeText("Boss!\u0000\u001b\u007f\u009b 한글 /tmp/a b.chip.json"),
-      "Boss! 한글 /tmp/a b.chip.json",
-    );
   });
 });
 

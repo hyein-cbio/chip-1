@@ -1,10 +1,12 @@
 #!/usr/bin/env node
+import { inspect } from "node:util";
 import { runApp } from "tui";
 import { exportSongToWavWithChip } from "./audio/wav.ts";
 import { exportSongToWebScore } from "./export/webScore.ts";
 import { DEFAULT_LOCALE, getMessages, isLocale } from "./i18n/index.ts";
 import { SONG_PRESETS } from "./model/presets.ts";
 import { loadSongFromFile } from "./model/project.ts";
+import { stripUnsafeText } from "./model/songSchema.ts";
 import { type ChipEngineId, chipEngineInfo, isChipEngineId, type Song } from "./model/types.ts";
 import { createChip1App } from "./ui/app.ts";
 
@@ -142,7 +144,7 @@ async function main(): Promise<void> {
         console.error(`CHIP-1: unsaved changes were kept in ${recovered}`);
       }
     } catch (err) {
-      console.error(`CHIP-1: could not write a recovery copy: ${err instanceof Error ? err.message : String(err)}`);
+      console.error(stripUnsafeText(`CHIP-1: could not write a recovery copy: ${err instanceof Error ? err.message : String(err)}`));
     }
   }
   if (code !== 0 && code !== 130) {
@@ -151,6 +153,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error(err);
+  console.error(stripUnsafeText(inspect(err), true));
   process.exitCode = 1;
 });

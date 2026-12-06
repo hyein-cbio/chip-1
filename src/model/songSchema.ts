@@ -31,8 +31,8 @@ export class SongFormatError extends Error {
 const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 
-export function stripUnsafeText(value: string): string {
-  return value.replace(UNSAFE_TEXT, "");
+export function stripUnsafeText(value: string, keepNewlines = false): string {
+  return keepNewlines ? value.split("\n").map((line) => line.replace(UNSAFE_TEXT, "")).join("\n") : value.replace(UNSAFE_TEXT, "");
 }
 
 export function sanitizeText(value: unknown, fallback: string, maxLength: number): string {
