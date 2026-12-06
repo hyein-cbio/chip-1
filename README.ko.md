@@ -4,6 +4,8 @@
 
 **CHIP-1**은 키보드만으로 악보를 손으로 적듯 작곡하는 8비트 칩튠 TUI DAW입니다. [`vercel-labs/tui`](https://github.com/vercel-labs/tui)로 만들었고, [`tetorica-fm2612`](https://www.npmjs.com/package/tetorica-fm2612)(WASM)에 들어 있는 실제 오픈소스 하드웨어 사운드 칩 에뮬레이터로 소리를 냅니다.
 
+![CHIP-1 소개: 음정을 먼저 쓰고 박자를 붙인 뒤 피아노 롤에서 패턴을 편집하는 화면](https://raw.githubusercontent.com/hyein-cbio/chip-1/main/docs/assets/chip-1-overview.svg)
+
 ## 실제 오픈소스 하드웨어 사운드 칩
 
 사운드 엔진 6종을 재생 중에도 바꿀 수 있습니다 (`Ctrl+I`):

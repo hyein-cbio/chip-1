@@ -4,6 +4,8 @@
 
 **CHIP-1** is a keyboard-first, handwritten-score 8-bit chiptune TUI DAW built with [`vercel-labs/tui`](https://github.com/vercel-labs/tui) and real open-source hardware sound-chip emulators via [`tetorica-fm2612`](https://www.npmjs.com/package/tetorica-fm2612) (WASM).
 
+![CHIP-1 overview: enter pitches first, then add rhythm and arrange patterns in the piano roll](https://raw.githubusercontent.com/hyein-cbio/chip-1/main/docs/assets/chip-1-overview.svg)
+
 ## Real Open-Source Hardware Sound Chips
 
 Switch live between 6 sound engines (`Ctrl+I`):
