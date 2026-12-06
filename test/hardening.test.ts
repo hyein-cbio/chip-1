@@ -244,6 +244,39 @@ describe("Untrusted song files", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("stops reading at the size limit when a file returns more bytes than fstat reported", (t) => {
+    const dir = tmpDir("chip1-growing-file-");
+    try {
+      const file = path.join(dir, "growing.chip.json");
+      fs.writeFileSync(file, JSON.stringify(createBlankSong()));
+
+      let served = 0;
+      const realClose = fs.closeSync;
+      const close = t.mock.method(fs, "closeSync", (fd: number) => realClose(fd));
+      t.mock.method(fs, "readSync", (
+        _fd: number,
+        buffer: NodeJS.ArrayBufferView,
+        offset: number,
+        length: number,
+      ) => {
+        const n = Math.min(length, 64 * 1024);
+        (buffer as Buffer).fill(0x20, offset, offset + n);
+        served += n;
+        return n;
+      });
+
+      assert.throws(() => loadSongFromFile(file), {
+        name: "SongFormatError",
+        message: /file too large: more than \d+ bytes/,
+      });
+      assert.equal(served, MAX_SONG_FILE_BYTES + 1);
+      assert.equal(close.mock.callCount(), 1);
+    } finally {
+      t.mock.restoreAll();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("Web Score export security", () => {
