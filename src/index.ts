@@ -2,31 +2,16 @@
 import { runApp } from "tui";
 import { exportSongToWavWithChip } from "./audio/wav.ts";
 import { exportSongToWebScore } from "./export/webScore.ts";
+import { DEFAULT_LOCALE, getMessages, isLocale } from "./i18n/index.ts";
 import { SONG_PRESETS } from "./model/presets.ts";
 import { loadSongFromFile } from "./model/project.ts";
 import { type ChipEngineId, chipEngineInfo, isChipEngineId, type Song } from "./model/types.ts";
 import { createChip1App } from "./ui/app.ts";
 
-function printHelp(): void {
-  console.log(`CHIP-1 — Handwritten Score Chiptune TUI DAW (vercel-labs/tui + tetorica-fm2612 WASM)
-
-Usage:
-  node src/index.ts [song.chip.json] [options]
-
-Options:
-  --preset <id>        Start with preset: overworld | lullaby | neon | boss | c64 | blank
-  --chip <id>          Override sound chip: nes | gameboy | ym2413 | sid | ym2612 | dsp
-  --export-wav <path>    Render song through its real sound chip to .wav and exit
-  --export-score <path>  Export interactive VexFlow Web Score (.html) and exit
-  --theme <paper|neon>   Default theme for --export-score (default: paper)
-  --no-audio             Omit embedded chip WAV audio in --export-score
-  --headless             Run without system audio output (visual-only)
-  -h, --help           Show this help message
-`);
-}
-
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
+  let locale = DEFAULT_LOCALE;
+  let help = false;
   let presetId = "overworld";
   let chipOverride: ChipEngineId | null = null;
   let filePath: string | null = null;
@@ -39,8 +24,18 @@ async function main(): Promise<void> {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "-h" || arg === "--help") {
-      printHelp();
-      return;
+      help = true;
+      continue;
+    }
+    if (arg === "--lang" || arg.startsWith("--lang=")) {
+      const value = arg === "--lang" ? args[++i] : arg.slice("--lang=".length);
+      if (!isLocale(value)) {
+        console.error(getMessages(locale).cli.invalidLanguage);
+        process.exitCode = 1;
+        return;
+      }
+      locale = value;
+      continue;
     }
     if (arg === "--headless") {
       headless = true;
@@ -77,6 +72,12 @@ async function main(): Promise<void> {
     if (!arg.startsWith("-")) {
       filePath = arg;
     }
+  }
+
+  // Resolve the language before printing help, regardless of option order.
+  if (help) {
+    console.log(getMessages(locale).cli.help);
+    return;
   }
 
   let initialSong: Song;
@@ -119,6 +120,7 @@ async function main(): Promise<void> {
 
   let stopApp: (() => void) | null = null;
   const controller = createChip1App({
+    locale,
     initialSong,
     initialSongPath: filePath,
     headlessAudio: headless,

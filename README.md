@@ -76,7 +76,11 @@ node src/index.ts --export-wav out.wav            # Render song through its real
 node src/index.ts --export-score out.html         # Export interactive VexFlow Web Score (HTML + embedded chip audio, offline, strict CSP)
 node src/index.ts --export-score out.html --theme neon --no-audio
 node src/index.ts --headless                      # Visual-only mode without system audio
+node src/index.ts --lang ko                       # Start with Korean interface text
+node src/index.ts --help --lang ko                # Show CLI help in Korean
 ```
+
+English (`en`) is the default. `--lang en|ko` selects the CLI help and the TUI's composition controls, shortcut guide, and unsaved-changes prompt. Some other panels still use English. The setting does not change song files or exported Web Scores.
 
 ## Tests
 

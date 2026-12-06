@@ -8,11 +8,14 @@ import {
   type Rect,
   split,
   text,
+  truncate,
+  widthOf,
 } from "tui";
 import { AudioEngine } from "../audio/engine.ts";
 import { ChipSynth } from "../audio/synth.ts";
 import { exportSongToWavWithChip } from "../audio/wav.ts";
 import { exportSongToWebScore } from "../export/webScore.ts";
+import { DEFAULT_LOCALE, getMessages, type Locale } from "../i18n/index.ts";
 import { generateChannelRiff } from "../model/generator.ts";
 import {
   channelToMml,
@@ -66,6 +69,7 @@ import { drawActiveDialog } from "./dialogs.ts";
 import { drawPianoRoll } from "./pianoRoll.ts";
 import { drawSidebar } from "./sidebar.ts";
 import {
+  announcePitchRelation,
   type AppState,
   focusChannelRegister,
   getActivePattern,
@@ -74,10 +78,12 @@ import {
   scrollPianoRoll,
   setStatus,
   syncCursorRowToPitch,
+  type UnsavedAction,
 } from "./state.ts";
 import { CHIP1_THEME, COLORS, hitTest, hitTestScroll } from "./theme.ts";
 
 export interface Chip1AppConfig {
+  locale?: Locale;
   initialSong?: Song;
   initialSongPath?: string | null;
   headlessAudio?: boolean;
@@ -102,19 +108,6 @@ const DRUM_PEN_KEY_MAP: Record<string, number> = Object.fromEntries(
 
 const DURATION_BY_KEY = new Map(DURATION_OPTIONS.map((d) => [d.key, d]));
 
-function relationKorean(rel: PitchRelation): string {
-  switch (rel) {
-    case "up":
-      return "↗ 올라감";
-    case "down":
-      return "↘ 내려감";
-    case "same":
-      return "＝ 같음";
-    default:
-      return "기본 (상식적 관계)";
-  }
-}
-
 function drawTopBar(
   frame: Frame,
   rect: Rect,
@@ -132,16 +125,17 @@ function drawTopBar(
   text(frame, x, y, brand, { fg: COLORS.accentCyan, bg: COLORS.bgHeader, bold: true });
   x += brand.length + 2;
 
-  const titleText = state.song.title.slice(0, 18);
+  const titleText = truncate(state.song.title, 18, "…", frame.cells.ambiguousWidth);
+  const titleWidth = Math.max(4, widthOf(titleText, frame.cells.ambiguousWidth));
   text(frame, x, y, titleText, { fg: COLORS.textMain, bg: COLORS.bgHeader, bold: true });
   state.hitRegions.push({
-    rect: { x, y, columns: Math.max(4, titleText.length), rows: 1 },
+    rect: { x, y, columns: titleWidth, rows: 1 },
     onClick: () => {
       state.renameDraft = state.song.title;
       state.dialog = "rename";
     },
   });
-  x += titleText.length + 2;
+  x += titleWidth + 2;
 
   const playLabel = pb.playing ? " ■ STOP " : " ▶ PLAY ";
   if (x + playLabel.length < maxX) {
@@ -316,24 +310,20 @@ function drawFooter(frame: Frame, rect: Rect, state: AppState): void {
         ? COLORS.accentRed
         : COLORS.accentCyan;
 
+  const ambiguousWidth = frame.cells.ambiguousWidth;
   const statusPart = ` ${state.statusText} `;
   text(
     frame,
     rect.x,
     y,
-    statusPart,
+    truncate(statusPart, rect.columns, "…", ambiguousWidth),
     { fg: statusColor, bg: COLORS.bgHeader, bold: state.statusKind !== "info" },
     rect,
   );
 
-  const hints =
-    state.inputMode === "rhythm"
-      ? "Space Play · qasdf(⇧/⌥점) 박자찍기 · ←→이동 · 0쉼 삽입 · B음정모드 · ^C종료"
-      : state.inputMode === "pen"
-        ? "Space Play · 1-7음/0쉼(⇧♯⌥♭) · B박자모드 · qasdf박자 · ⌥↑↓조성 · ^C종료"
-        : "Space Play · Enter Note · 1-4 Ch · ⌥↑↓ Key · I Chip · V 음정 · B 박자 · ^C Quit";
-  const hx = rect.x + rect.columns - hints.length - 1;
-  if (hx > rect.x + statusPart.length + 1) {
+  const hints = state.messages.footer[state.inputMode];
+  const hx = rect.x + rect.columns - widthOf(hints, ambiguousWidth) - 1;
+  if (hx > rect.x + widthOf(statusPart, ambiguousWidth) + 1) {
     text(frame, hx, y, hints, { fg: COLORS.textMuted, bg: COLORS.bgHeader }, rect);
   }
 }
@@ -414,7 +404,7 @@ function isAtPenCapacity(state: AppState): boolean {
   if (guard && guard.pattern === state.activePattern && guard.step === state.cursorStep) {
     setStatus(
       state,
-      `마지막 패턴(P${MAX_PATTERNS})이 가득 찼습니다 — 덮어쓰려면 커서를 옮기거나 Backspace로 지우세요`,
+      state.messages.status.penFull(MAX_PATTERNS),
       "warn",
     );
     return true;
@@ -494,18 +484,18 @@ function writePenRelativeDegree(
       state.activePattern = nextPatIdx;
       state.synth.setActivePattern(nextPatIdx);
       state.cursorStep = 0;
-      flowNote = ` → ${state.song.patterns[nextPatIdx].id} (B: 박자모드)`;
+      flowNote = state.messages.status.penAdvance(state.song.patterns[nextPatIdx].id);
     } else {
       state.cursorStep = step;
       state.penCapacityAt = { pattern: state.activePattern, step };
-      flowNote = ` · P${MAX_PATTERNS} 끝 (최대 ${MAX_PATTERNS}패턴)`;
+      flowNote = state.messages.status.penEnd(MAX_PATTERNS);
     }
   } else {
     state.cursorStep = step + len;
   }
 
   const degLabel = formatRelativeDegree(degree, accidental);
-  const relBadge = relUsed === "auto" ? "" : ` (${relationKorean(relUsed)})`;
+  const relBadge = relUsed === "auto" ? "" : ` (${state.messages.ribbon.relation[relUsed]})`;
   setStatus(
     state,
     `✎ ${durationSymbol(len)}${degLabel} → ${midiToName(pitch)}${relBadge}${flowNote}`,
@@ -531,7 +521,7 @@ function reapplyRelationToLastNote(state: AppState, relation: PitchRelation): bo
   if (!target) {
     // No note to edit -> set prefix relation for the NEXT note instead
     state.penRelation = state.penRelation === relation ? "auto" : relation;
-    setStatus(state, `다음 음 관계 → ${relationKorean(state.penRelation)}`, "info");
+    announcePitchRelation(state);
     return true;
   }
 
@@ -575,7 +565,11 @@ function reapplyRelationToLastNote(state: AppState, relation: PitchRelation): bo
 
   setStatus(
     state,
-    `✎ 관계 수정 (${relationKorean(relation)}) → ${formatRelativeDegree(degree, accidental)} (${midiToName(nextPitch)})`,
+    state.messages.status.revisedRelation(
+      state.messages.ribbon.relation[relation],
+      formatRelativeDegree(degree, accidental),
+      midiToName(nextPitch),
+    ),
     "ok",
   );
   return true;
@@ -587,11 +581,14 @@ function applyDurationKey(state: AppState, baseKey: string, dotted: boolean): bo
   if (!opt) return false;
   const steps = dotted ? opt.dottedSteps : opt.steps;
   state.defaultNoteLen = steps;
-  const label =
-    dotted && opt.dottedSteps === opt.steps
-      ? `${opt.symbol} ${opt.beatsLabel}박 (최소 1스텝)`
-      : `${durationSymbol(steps)} ${dotted ? `점 ${opt.beatsLabel}박 (×1.5)` : `${opt.beatsLabel}박`} (${steps} steps)`;
-  setStatus(state, `✎ 박자 → ${label}`, "info");
+  const status = state.messages.status;
+  const canDot = opt.dottedSteps !== opt.steps;
+  const label = status.beatLength(durationSymbol(steps), opt.beatsLabel, dotted && canDot);
+  setStatus(
+    state,
+    dotted && !canDot ? status.minimumDuration(label) : status.duration(status.steps(label, steps)),
+    "info",
+  );
   return true;
 }
 
@@ -608,13 +605,13 @@ function tieLastPenNote(state: AppState): boolean {
     target = list.find((n) => n.step + n.length === state.cursorStep);
   }
   if (!target) {
-    setStatus(state, "먼저 음을 입력한 뒤 T로 붙임줄을 적용하세요", "info");
+    setStatus(state, state.messages.status.tieNeedsNote, "info");
     return false;
   }
 
   const maxLen = pattern.steps - target.step;
   if (target.length >= maxLen) {
-    setStatus(state, "이미 마디 끝까지 이어진 음입니다", "info");
+    setStatus(state, state.messages.status.tieAtEnd, "info");
     return true;
   }
 
@@ -631,7 +628,7 @@ function tieLastPenNote(state: AppState): boolean {
   state.synth.triggerPreview(state.activeChannel, target.pitch, target.length);
   setStatus(
     state,
-    `✎ 붙임줄 → ${midiToName(target.pitch)} (${durationSymbol(target.length)}, ${target.length} steps)`,
+    state.messages.status.tied(midiToName(target.pitch), durationSymbol(target.length), target.length),
     "ok",
   );
   return true;
@@ -680,7 +677,7 @@ function erasePenBackward(state: AppState): boolean {
     state.lastWrittenStep = null;
     state.lastWrittenPitch = null;
     state.penRelation = "auto";
-    setStatus(state, `✎ 지움 ${midiToName(removed.pitch)} → step ${removed.step + 1}`, "info");
+    setStatus(state, state.messages.status.erased(midiToName(removed.pitch), removed.step + 1), "info");
     return true;
   }
 
@@ -732,7 +729,9 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     },
   });
 
+  const locale = config.locale ?? DEFAULT_LOCALE;
   const state: AppState = {
+    messages: getMessages(locale),
     song: initialSong,
     synth,
     audio,
@@ -766,7 +765,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     savedSnapshot: JSON.stringify(initialSong),
     pendingAction: null,
     penCapacityAt: null,
-    statusText: "✎ 음정 모드: 1-7 음 · 0 쉼표 → B로 박자 모드 → q/a/s/d/f(⇧/⌥점) 리듬 찍기!",
+    statusText: getMessages(locale).status.pitchReady,
     statusKind: "info",
     statusVersion: 0,
     hitRegions: [],
@@ -837,28 +836,29 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
   };
 
   const saveCurrentSong = (): string | null => {
+    const status = state.messages.status;
     try {
       const saved = saveSongToFile(state.song, config.saveDir, state.songPath);
       state.songPath = saved;
       state.savedSnapshot = JSON.stringify(state.song);
-      setStatus(state, `Saved ${path.basename(saved)}`, "ok");
+      setStatus(state, status.saved(path.basename(saved)), "ok");
       return saved;
     } catch (err) {
       setStatus(
         state,
-        `Save failed: ${err instanceof Error ? err.message : String(err)}`,
+        status.saveFailed(err instanceof Error ? err.message : String(err)),
         "warn",
       );
       return null;
     }
   };
 
-  const guardUnsaved = (label: string, run: () => void): void => {
+  const guardUnsaved = (kind: UnsavedAction, run: () => void): void => {
     if (!isSongDirty(state)) {
       run();
       return;
     }
-    state.pendingAction = { label, run };
+    state.pendingAction = { kind, run };
     state.dialog = "unsaved";
   };
 
@@ -881,7 +881,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       state.synth.resetToStart();
       focusChannelRegister(state);
       loadChipEngine(song.chip, false);
-      setStatus(state, `Loaded "${song.title}" — press Space to play!`, "ok");
+      setStatus(state, state.messages.status.loaded(song.title), "ok");
     });
   };
 
@@ -968,7 +968,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     const dir = semitones > 0 ? `+${semitones}` : `${semitones}`;
     setStatus(
       state,
-      `조성 전조 (${dir} 반음) → ${keyScaleLabel(state.song.rootNote, state.song.scale)}`,
+      state.messages.status.transposed(dir, keyScaleLabel(state.song.rootNote, state.song.scale)),
       "ok",
     );
   };
@@ -995,19 +995,20 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
   };
 
   const toggleRhythmMode = (): void => {
+    const status = state.messages.status;
     if (state.activeChannel === 3) {
-      setStatus(state, "드럼 채널은 1-7 / K S C T H O L X / 0(쉼표)로 직접 입력합니다", "info");
+      setStatus(state, status.drumsHint, "info");
       return;
     }
     if (state.inputMode === "rhythm") {
       state.inputMode = "pen";
       state.phraseStartPattern = state.activePattern;
-      setStatus(state, "✎ 음정 모드: 1-7 음 · 0 쉼표 (B: 박자 모드)", "info");
+      setStatus(state, status.pitchReady, "info");
       return;
     }
     const all = flattenChannelEvents(state.song, state.activeChannel);
     if (all.length === 0) {
-      setStatus(state, "먼저 음정 모드에서 1~7로 음을 입력한 뒤 B로 박자를 찍으세요!", "warn");
+      setStatus(state, status.rhythmNeedsNotes, "warn");
       return;
     }
     state.inputMode = "rhythm";
@@ -1020,15 +1021,12 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     const firstIdx = findGlobalEventIndex(state.song, state.activeChannel, startPat, 0);
     focusRhythmNote(Math.max(0, firstIdx), true);
     const cur = all[state.rhythmNoteIndex];
-    const curLabel = cur.kind === "rest" ? "쉼표(0)" : midiToName(cur.pitch);
-    setStatus(
-      state,
-      `♫ 박자 모드 (#${state.rhythmNoteIndex + 1}/${all.length} · ${curLabel}): q/a/s/d/f (⇧/⌥점)으로 박자 찍기!`,
-      "ok",
-    );
+    const curLabel = cur.kind === "rest" ? status.rest : midiToName(cur.pitch);
+    setStatus(state, status.rhythmReady(state.rhythmNoteIndex + 1, all.length, curLabel), "ok");
   };
 
   const stampRhythmKey = (baseKey: string, dotted: boolean): boolean => {
+    const status = state.messages.status;
     const opt = DURATION_BY_KEY.get(baseKey);
     if (!opt) return false;
     const steps = dotted ? opt.dottedSteps : opt.steps;
@@ -1040,11 +1038,11 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       res = stampRhythmOnEvent(state.song, state.activeChannel, state.rhythmNoteIndex, steps);
     } catch (err) {
       if (!(err instanceof RhythmOverflowError)) throw err;
-      setStatus(state, `♫ 적용 안 함: ${err.message}`, "warn");
+      setStatus(state, status.rhythmOverflow(err.message), "warn");
       return true;
     }
     if (!res) {
-      setStatus(state, "편집할 음/쉼표가 없습니다", "warn");
+      setStatus(state, status.nothingToStamp, "warn");
       return true;
     }
     state.undo.push(before);
@@ -1069,20 +1067,20 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       syncCursorRowToPitch(state, nextEv.pitch);
     }
 
-    const itemName = res.stampedKind === "rest" ? "쉼표(0)" : midiToName(res.stampedPitch);
-    const durLabel = `${durationSymbol(res.stampedLength)}${dotted ? `점${opt.beatsLabel}` : opt.beatsLabel}박`;
+    const itemName = res.stampedKind === "rest" ? status.rest : midiToName(res.stampedPitch);
+    const durLabel = status.beatLength(
+      durationSymbol(res.stampedLength), opt.beatsLabel, dotted && opt.dottedSteps !== opt.steps,
+    );
     if (finished) {
-      setStatus(
-        state,
-        `♫ 마지막 #${res.totalEvents}/${res.totalEvents} (${itemName} → ${durLabel}) 완료! Space로 재생!`,
-        "ok",
-      );
+      setStatus(state, status.rhythmDone(res.totalEvents, itemName, durLabel), "ok");
     } else {
       const nextPatId = state.song.patterns[res.nextPatternIndex]?.id ?? "P1";
-      const nextTag = nextEv?.kind === "rest" ? "쉼표(0)" : nextEv ? midiToName(nextEv.pitch) : "";
+      const nextTag = nextEv?.kind === "rest" ? status.rest : nextEv ? midiToName(nextEv.pitch) : "";
       setStatus(
         state,
-        `♫ #${res.appliedIndex + 1}/${res.totalEvents} ${itemName}→${durLabel} · 다음 #${res.nextIndex + 1} ${nextTag} (${nextPatId})`,
+        status.rhythmStamped(
+          res.appliedIndex + 1, res.totalEvents, itemName, durLabel, res.nextIndex + 1, nextTag, nextPatId,
+        ),
         "ok",
       );
     }
@@ -1170,7 +1168,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
 
   const setPrefixRelation = (rel: PitchRelation): void => {
     state.penRelation = state.penRelation === rel ? "auto" : rel;
-    setStatus(state, `다음 음 관계 → ${relationKorean(state.penRelation)}`, "info");
+    announcePitchRelation(state);
   };
 
   const keys = (key: Key, frame: Frame): boolean => {
@@ -1207,6 +1205,8 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       }
       return false;
     }
+
+    const status = state.messages.status;
 
     // 2. Universal Ctrl+ shortcuts
     if (matchesShortcut(key, "ctrl+s")) {
@@ -1300,10 +1300,10 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     if (key.name === "escape" && !state.dialog) {
       if (state.penRelation !== "auto") {
         state.penRelation = "auto";
-        setStatus(state, "관계 초기화 (종료하려면 Ctrl+C 또는 상단 [×] 클릭)", "info");
+        setStatus(state, status.relationReset, "info");
         return true;
       }
-      setStatus(state, "종료: Ctrl+C 또는 상단 우측 [×] 클릭 (Ctrl+X도 가능)", "warn");
+      setStatus(state, status.quitHint, "warn");
       return true;
     }
 
@@ -1380,7 +1380,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
         const all = flattenChannelEvents(state.song, state.activeChannel);
         const cur = all[state.rhythmNoteIndex];
         if (cur) {
-          const lbl = cur.kind === "rest" ? "쉼표(0)" : midiToName(cur.pitch);
+          const lbl = cur.kind === "rest" ? status.rest : midiToName(cur.pitch);
           setStatus(state, `♫ #${state.rhythmNoteIndex + 1}/${all.length} (${lbl})`, "info");
         }
         return true;
@@ -1395,7 +1395,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
         const all = flattenChannelEvents(state.song, state.activeChannel);
         const cur = all[state.rhythmNoteIndex];
         if (cur) {
-          const lbl = cur.kind === "rest" ? "쉼표(0)" : midiToName(cur.pitch);
+          const lbl = cur.kind === "rest" ? status.rest : midiToName(cur.pitch);
           setStatus(state, `♫ #${state.rhythmNoteIndex + 1}/${all.length} (${lbl})`, "info");
         }
         return true;
@@ -1415,7 +1415,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     if (key.name === "home") {
       if (state.inputMode === "rhythm" && state.activeChannel !== 3) {
         focusRhythmNote(0, true);
-        setStatus(state, "♫ 첫 항목 (#1)으로 이동", "info");
+        setStatus(state, status.firstRhythmItem, "info");
         return true;
       }
       state.cursorStep = 0;
@@ -1426,7 +1426,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       if (state.inputMode === "rhythm" && state.activeChannel !== 3) {
         const all = flattenChannelEvents(state.song, state.activeChannel);
         focusRhythmNote(all.length - 1, true);
-        setStatus(state, `♫ 마지막 항목 (#${all.length})으로 이동`, "info");
+        setStatus(state, status.lastRhythmItem(all.length), "info");
         return true;
       }
       state.cursorStep = pattern.steps - 1;
@@ -1468,8 +1468,8 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
         const all = flattenChannelEvents(state.song, state.activeChannel);
         const cur = all[state.rhythmNoteIndex];
         if (cur) {
-          const lbl = cur.kind === "rest" ? "쉼표(0)" : midiToName(cur.pitch);
-          setStatus(state, `♫ 이전 항목 #${state.rhythmNoteIndex + 1}/${all.length} (${lbl}) 다시 찍기`, "info");
+          const lbl = cur.kind === "rest" ? status.rest : midiToName(cur.pitch);
+          setStatus(state, status.previousRhythmItem(state.rhythmNoteIndex + 1, all.length, lbl), "info");
         }
         return true;
       }
@@ -1528,9 +1528,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       if (state.inputMode === "pen") state.phraseStartPattern = state.activePattern;
       setStatus(
         state,
-        state.inputMode === "pen"
-          ? "✎ 음정 모드: 1-7 상대음(⇧♯ ⌥♭) · B 박자모드 · q/a/s/d/f 박자(⇧/⌥점)"
-          : "⊞ GRID: 화살표+Enter · 1-4 채널 · 단일키 단축키",
+        state.inputMode === "pen" ? status.pitchReady : status.gridReady,
         "info",
       );
       return true;
@@ -1590,7 +1588,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
           );
         } catch (err) {
           if (!(err instanceof RhythmOverflowError)) throw err;
-          setStatus(state, `♫ 적용 안 함: ${err.message}`, "warn");
+          setStatus(state, status.rhythmOverflow(err.message), "warn");
           return true;
         }
         if (moved) {
@@ -1602,12 +1600,12 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
             state.playMode = "song";
             state.synth.setPlayMode("song");
           }
-          setStatus(state, `♫ 쉼표(0) 삽입 (+${state.defaultNoteLen} steps)`, "ok");
+          setStatus(state, status.insertedRhythmRest(state.defaultNoteLen), "ok");
         }
         return true;
       }
       if (ch >= "1" && ch <= "7") {
-        setStatus(state, "♫ 박자 모드입니다! q/a/s/d/f로 박자를 찍거나 B를 눌러 음정 모드로 돌아가세요", "info");
+        setStatus(state, status.rhythmHint, "info");
         return true;
       }
       if (ch === "i" || ch === "I") {
@@ -1653,7 +1651,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
         }
         if (ch === "0" || ch === "r" || ch === "R" || ch === ".") {
           state.cursorStep = (state.cursorStep + 1) % pattern.steps;
-          setStatus(state, `✎ 드럼 쉼표(0) → step ${state.cursorStep + 1}`, "info");
+          setStatus(state, status.drumRest(state.cursorStep + 1), "info");
           return true;
         }
         if (ch === "i" || ch === "I") {
@@ -1724,7 +1722,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
         state.defaultNoteLen = toggleDottedDuration(state.defaultNoteLen);
         setStatus(
           state,
-          `✎ 점음표 토글 → ${durationSymbol(state.defaultNoteLen)} (${state.defaultNoteLen} steps)`,
+          status.dotted(durationSymbol(state.defaultNoteLen), state.defaultNoteLen),
           "info",
         );
         return true;
@@ -1792,7 +1790,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
         }
         setStatus(
           state,
-          `✎ 쉼표 0 (${durationSymbol(restLen)}) → ${getActivePattern(state).id} step ${state.cursorStep + 1}`,
+          status.penRest(durationSymbol(restLen), getActivePattern(state).id, state.cursorStep + 1),
           "info",
         );
         return true;
@@ -1810,7 +1808,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
         syncCursorRowToPitch(state, state.penRefMidi);
         setStatus(
           state,
-          `✎ 기준 옥타브 → Oct ${state.penOctave} (1 = ${midiToName(state.penRefMidi)})`,
+          status.penOctave(state.penOctave, midiToName(state.penRefMidi)),
           "info",
         );
         return true;
@@ -1821,7 +1819,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
         syncCursorRowToPitch(state, state.penRefMidi);
         setStatus(
           state,
-          `✎ 기준 옥타브 → Oct ${state.penOctave} (1 = ${midiToName(state.penRefMidi)})`,
+          status.penOctave(state.penOctave, midiToName(state.penRefMidi)),
           "info",
         );
         return true;

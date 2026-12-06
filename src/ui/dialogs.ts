@@ -1,5 +1,5 @@
 import path from "node:path";
-import { center, Dialog, type Frame, Input, inset, Listbox, paint, split, text } from "tui";
+import { center, Dialog, type Frame, Input, inset, Listbox, paint, ScrollArea, split, text, truncate, widthOf, wrap } from "tui";
 import { parseMmlToNotes } from "../model/notation.ts";
 import { SONG_PRESETS } from "../model/presets.ts";
 import { loadSongFromFile } from "../model/project.ts";
@@ -43,14 +43,16 @@ function drawUnsavedDialog(frame: Frame, state: AppState): void {
     state.dialog = null;
     return;
   }
-  const verb = pending.label === "quit" ? "종료" : "열기";
+  const m = state.messages.unsaved;
+  const action = m[pending.kind];
   const items = [
-    { value: "save", label: `저장하고 ${verb} (Save)` },
-    { value: "discard", label: `저장하지 않고 ${verb} (Discard)` },
-    { value: "cancel", label: "취소 (Cancel)" },
+    { value: "save", label: action.save },
+    { value: "discard", label: action.discard },
+    { value: "cancel", label: m.cancel },
   ];
-  const modalW = Math.min(64, Math.max(44, frame.rect.columns - 8));
-  const modalRect = center(frame.rect, modalW, items.length + 6);
+  const ambiguousWidth = frame.cells.ambiguousWidth;
+  const modalW = Math.max(1, Math.min(64, frame.rect.columns - 4));
+  const modalRect = center(frame.rect, modalW, items.length + 7);
   const close = (): void => {
     state.pendingAction = null;
     state.dialog = null;
@@ -61,7 +63,7 @@ function drawUnsavedDialog(frame: Frame, state: AppState): void {
     {
       id: "unsaved-dialog",
       open: true,
-      title: " UNSAVED CHANGES ",
+      title: ` ${truncate(m.title, Math.max(0, modalW - 4), "…", ambiguousWidth)} `,
       onOpenChange: (open) => {
         if (!open) close();
       },
@@ -70,13 +72,13 @@ function drawUnsavedDialog(frame: Frame, state: AppState): void {
       Dialog.Content(dlg, modalRect, (content) => {
         paint(frame, content.rect, { bg: COLORS.bgPanel });
         const inner = inset(content.rect, [0, 1]);
-        const [header, listRect, footer] = split(inner, "rows", [1, -1, 1]);
+        const [header, listRect, footer] = split(inner, "rows", [1, -1, 2]);
 
         text(
           frame,
           header.x,
           header.y,
-          `"${state.song.title}"에 저장하지 않은 변경 사항이 있습니다.`,
+          truncate(m.heading(state.song.title), header.columns, "…", ambiguousWidth),
           { fg: COLORS.accentGold, bg: COLORS.bgPanel, bold: true },
           header,
         );
@@ -101,14 +103,16 @@ function drawUnsavedDialog(frame: Frame, state: AppState): void {
           },
         );
 
-        text(
-          frame,
-          footer.x,
-          footer.y,
-          "Enter 확인 · Esc 취소 · Ctrl+C 강제 종료(복구본 저장)",
-          { fg: COLORS.textMuted, bg: COLORS.bgPanel },
-          footer,
-        );
+        for (const [i, hint] of [m.hint, m.recoveryHint].entries()) {
+          text(
+            frame,
+            footer.x,
+            footer.y + i,
+            truncate(hint, footer.columns, "…", ambiguousWidth),
+            { fg: COLORS.textMuted, bg: COLORS.bgPanel },
+            footer,
+          );
+        }
       });
     },
   );
@@ -530,46 +534,61 @@ function drawRenameDialog(frame: Frame, state: AppState): void {
 }
 
 function drawHelpDialog(frame: Frame, state: AppState): void {
-  const modalW = Math.min(84, Math.max(56, frame.rect.columns - 4));
-  const modalH = Math.min(24, Math.max(18, frame.rect.rows - 2));
+  const m = state.messages.help;
+  const modalW = Math.max(1, Math.min(112, frame.rect.columns - 4));
+  const modalH = Math.max(1, Math.min(24, frame.rect.rows - 2));
   const modalRect = center(frame.rect, modalW, modalH);
+  const ambiguousWidth = frame.cells.ambiguousWidth;
 
-  const leftShortcuts: [string, string][] = [
-    ["── 음정 모드(✎) ↔ 박자 모드(♫) ──", ""],
-    ["B", "음정 모드 ↔ 박자 모드 전환 (2-Pass 작곡!)"],
-    ["1 2 3 4 5 6 7", "음정 모드: 상대음 입력 (도~시, 마디 자동 넘김)"],
-    ["Shift/Option+1..7", "♯ 올림음 / ♭ 내림음 (예: ⇧4=파♯, ⌥6=라♭)"],
-    ["f / d / s / a / q", "박자: 4박 / 2박 / 1박 / ½박 / ¼박"],
-    ["Shift/Option+fdsa", "점음표 (×1.5: A=¾ S=1.5 D=3 F=6) · '.'토글"],
-    ["박자 모드 + fdsaq", "선택된 음 길이 변경 → 뒷음 자동 밀림·다음음 이동!"],
-    ["↑/w  ↓/x  =/e", "다음 음 관계: ↗올라감 / ↘내려감 / ＝같음"],
-    ["Shift+↑↓ / W X", "방금 쓴 음의 관계 사후 변경 (5→3 → ↗E6!)"],
-    ["0  /  T", "쉼표 (박자모드에서도 길이 지정 가능!) · 붙임줄"],
-    ["Z  /  C", "첫 음 기준 옥타브 내림 / 올림"],
-    ["Backspace", "지우고 되감기 (박자모드에선 이전 음으로)"],
+  // Keep the shortcuts themselves shared between both languages.
+  const composing = [
+    ["B", m.pitchRhythm],
+    ["1 2 3 4 5 6 7", m.degrees],
+    ["⇧/⌥+1..7", m.accidentals],
+    ["f / d / s / a / q", m.durations],
+    ["⇧/⌥+fdsa", m.dotted],
+    ["f/d/s/a/q", m.stamp],
+    ["↑/w ↓/x =/e", m.direction],
+    ["⇧+↑↓ / W X", m.reviseDirection],
+    ["0 / T", m.restTie],
+    ["Z / C", m.octave],
+    ["Backspace", m.erase],
   ];
-
-  const rightShortcuts: [string, string][] = [
-    ["── CHIPS & DAW CONTROLS ──", ""],
-    ["Space", "Play / Pause"],
-    ["V", "PEN(상대음 필기) ↔ GRID(피아노 롤) 전환"],
-    ["Tab / F1..F4", "채널 전환 (Lead/Harm/Bass/Drums)"],
-    ["I  /  Ctrl+I", "하드웨어 사운드 칩 변경 (NES/GB/FM/SID)"],
-    ["G  /  Ctrl+W", "음색 패치 변경 · Ctrl+D 펄스 듀티"],
-    ["M  /  Shift+M", "채널 Mute / Solo"],
-    ["Option + ↑ / ↓", "조성 실시간 반음 전조 (상단 [-][+] 클릭)"],
-    ["K  /  L", "조성·스케일 다이얼로그 · 스케일 락"],
-    ["[  /  ]  /  P", "이전/다음 패턴 · PAT/SONG 모드 전환"],
-    ["O / Ctrl+M / ^R", "프리셋 열기 · MML 편집 · 스마트 리프"],
-    ["Ctrl+S / ^E / ^C", "JSON 저장 · WAV 내보내기 · 종료 ([×]클릭)"],
+  const controls = [
+    ["Space", m.playback],
+    ["V", m.grid],
+    ["Tab / F1..F4", m.channel],
+    ["I / Ctrl+I", m.chip],
+    ["G / Ctrl+W", m.patch],
+    ["M / Shift+M", m.muteSolo],
+    ["Option+↑/↓", m.transpose],
+    ["K / L", m.scale],
+    ["[ / ] / P", m.pattern],
+    ["O / ^M / ^R", m.openEditRiff],
+    ["^S / ^E / ^C", m.saveExportQuit],
   ];
+  const formatSection = (title: string, shortcuts: string[][], columns: number): string[] => {
+    const heading = wrap(`── ${title} ──`, columns, ambiguousWidth);
+    if (columns < 22) {
+      return [...heading, ...shortcuts.flatMap(([key, desc]) => wrap(`${key}: ${desc}`, columns, ambiguousWidth))];
+    }
+    const keyWidth = Math.max(...shortcuts.map(([key]) => widthOf(key, ambiguousWidth))) + 2;
+    return [
+      ...heading,
+      ...shortcuts.flatMap(([key, desc]) => {
+        const keyPart = key + " ".repeat(keyWidth - widthOf(key, ambiguousWidth));
+        return wrap(desc, columns - keyWidth, ambiguousWidth)
+          .map((line, i) => (i === 0 ? keyPart : " ".repeat(keyWidth)) + line);
+      }),
+    ];
+  };
 
   Dialog.Root(
     frame,
     {
       id: "help-dialog",
       open: true,
-      title: " ◆ CHIP-1 HANDWRITTEN SCORE & MULTI-CHIP GUIDE ",
+      title: ` ${truncate(m.title, Math.max(0, modalW - 4), "…", ambiguousWidth)} `,
       onOpenChange: (open) => {
         if (!open) state.dialog = null;
       },
@@ -578,59 +597,27 @@ function drawHelpDialog(frame: Frame, state: AppState): void {
       Dialog.Content(dlg, modalRect, (content) => {
         paint(frame, content.rect, { bg: COLORS.bgPanel });
         const inner = inset(content.rect, [1, 2]);
-        const [cols, footer] = split(inner, "rows", [-1, 1]);
-        const [left, right] = split(cols, "columns", [-1, -1], 2);
-
-        for (let i = 0; i < leftShortcuts.length && i < left.rows; i++) {
-          const [k, desc] = leftShortcuts[i];
-          if (!desc) {
-            text(frame, left.x, left.y + i, k, {
-              fg: COLORS.accentCyan,
-              bg: COLORS.bgPanel,
-              bold: true,
-            });
-          } else {
-            text(frame, left.x, left.y + i, k.padEnd(16), {
-              fg: COLORS.accentCyan,
-              bg: COLORS.bgPanel,
-              bold: true,
-            });
-            text(frame, left.x + 16, left.y + i, desc, {
-              fg: COLORS.textMain,
-              bg: COLORS.bgPanel,
-            }, left);
-          }
+        if (inner.columns < 3 || inner.rows < 2) return;
+        const [body, footer] = split(inner, "rows", [-1, 1]);
+        const columns = body.columns - 1; // Leave room for a scrollbar.
+        let lines: string[];
+        if (columns < 88) {
+          lines = [...formatSection(m.composing, composing, columns), "", ...formatSection(m.controls, controls, columns)];
+        } else {
+          const leftWidth = Math.floor((columns - 2) / 2);
+          const left = formatSection(m.composing, composing, leftWidth);
+          const right = formatSection(m.controls, controls, columns - leftWidth - 2);
+          lines = Array.from({ length: Math.max(left.length, right.length) }, (_, i) => {
+            const line = left[i] ?? "";
+            return line + " ".repeat(leftWidth + 2 - widthOf(line, ambiguousWidth)) + (right[i] ?? "");
+          });
         }
-
-        for (let i = 0; i < rightShortcuts.length && i < right.rows; i++) {
-          const [k, desc] = rightShortcuts[i];
-          if (!desc) {
-            text(frame, right.x, right.y + i, k, {
-              fg: COLORS.accentGold,
-              bg: COLORS.bgPanel,
-              bold: true,
-            });
-          } else {
-            text(frame, right.x, right.y + i, k.padEnd(16), {
-              fg: COLORS.accentGold,
-              bg: COLORS.bgPanel,
-              bold: true,
-            });
-            text(frame, right.x + 16, right.y + i, desc, {
-              fg: COLORS.textMain,
-              bg: COLORS.bgPanel,
-            }, right);
-          }
-        }
-
-        text(
-          frame,
-          footer.x,
-          footer.y,
-          "2-Pass 예시: 17654321 치고 → B(박자모드) → s A q S a s s d → Space!  Esc 닫기",
-          { fg: COLORS.accentGreen, bg: COLORS.bgPanel, bold: true },
-          footer,
-        );
+        lines.push("", ...wrap(m.example, columns, ambiguousWidth));
+        ScrollArea.Root(frame, { id: "help-scroll", lines }, (scroll) => {
+          ScrollArea.Viewport(scroll, body);
+        });
+        text(frame, footer.x, footer.y, truncate(m.hint, footer.columns, "…", ambiguousWidth),
+          { fg: COLORS.accentGreen, bg: COLORS.bgPanel, bold: true }, footer);
       });
     },
   );

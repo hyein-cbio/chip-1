@@ -1,4 +1,4 @@
-import { type Frame, paint, type Rect, text } from "tui";
+import { type Frame, paint, type Rect, text, widthOf } from "tui";
 import {
   buildScoreTokens,
   DURATION_OPTIONS,
@@ -7,32 +7,27 @@ import {
   toggleDottedDuration,
 } from "../model/notation.ts";
 import { flattenChannelEvents } from "../model/rhythmPass.ts";
-import { getActivePattern, setStatus, type AppState } from "./state.ts";
+import { announcePitchRelation, getActivePattern, setStatus, type AppState } from "./state.ts";
 import { COLORS } from "./theme.ts";
 
 const REL_CYCLE: readonly PitchRelation[] = ["auto", "up", "down", "same"];
 
-function formatRelationBadge(rel: PitchRelation): { label: string; bg: `#${string}`; fg: `#${string}` } {
-  switch (rel) {
-    case "up":
-      return { label: " ↗ 올라감 ", bg: COLORS.accentGreen, fg: COLORS.bgDeep };
-    case "down":
-      return { label: " ↘ 내려감 ", bg: COLORS.accentPink, fg: COLORS.bgDeep };
-    case "same":
-      return { label: " ＝ 같음 ", bg: COLORS.accentGold, fg: COLORS.bgDeep };
-    case "auto":
-    default:
-      return { label: " · 기본 ", bg: COLORS.bgSelected, fg: COLORS.textDim };
-  }
-}
+const RELATION_STYLE = {
+  up: { bg: COLORS.accentGreen, fg: COLORS.bgDeep },
+  down: { bg: COLORS.accentPink, fg: COLORS.bgDeep },
+  same: { bg: COLORS.accentGold, fg: COLORS.bgDeep },
+  auto: { bg: COLORS.bgSelected, fg: COLORS.textDim },
+} satisfies Record<PitchRelation, { bg: string; fg: string }>;
 
 /**
  * Draws the 2-row Handwritten Relative-Score Ribbon & Left-Hand Duration Palette
- * supporting both <음정 모드 (pen)> and <박자 모드 (rhythm)>!
+ * supporting both Pitch (pen) and Rhythm modes.
  */
 export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void {
   if (rect.rows < 2 || rect.columns < 24) return;
 
+  const { ribbon, status } = state.messages;
+  const width = (label: string): number => widthOf(label, frame.cells.ambiguousWidth);
   const pattern = getActivePattern(state);
   const ch = state.song.channels[state.activeChannel];
   const notes = pattern.notes[state.activeChannel];
@@ -46,12 +41,7 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
   let x = rect.x + 1;
   const maxRight = rect.x + rect.columns - 1;
 
-  const modeBadge =
-    state.inputMode === "rhythm"
-      ? " ♫ 박자 "
-      : state.inputMode === "pen"
-        ? " ✎ 음정 "
-        : " ⊞ GRID ";
+  const modeBadge = ` ${ribbon.modes[state.inputMode]} `;
   const modeBg =
     state.inputMode === "rhythm"
       ? COLORS.accentGold
@@ -64,7 +54,7 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
     bg: modeBg,
     bold: true,
   });
-  const modeBadgeWidth = state.inputMode === "grid" ? 8 : 9;
+  const modeBadgeWidth = width(modeBadge);
   state.hitRegions.push({
     rect: { x, y: row0Y, columns: modeBadgeWidth, rows: 1 },
     onClick: () => {
@@ -82,15 +72,16 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
 
   const isRhythm = state.inputMode === "rhythm" && state.activeChannel !== 3;
   const allChNotes = isRhythm ? flattenChannelEvents(state.song, state.activeChannel) : [];
-  const relInfo = formatRelationBadge(state.penRelation);
+  const relationBadge = ` ${ribbon.relation[state.penRelation]} `;
+  const relationWidth = width(relationBadge);
+  const octStr = `O${state.penOctave} `;
   const rhythmBadge = isRhythm
     ? ` #${Math.min(allChNotes.length, state.rhythmNoteIndex + 1)}/${allChNotes.length} `
     : "";
   const mmlTag = "[^M:MML]";
-  const rightWidth =
-    state.activeChannel === 3
-      ? mmlTag.length + 2
-      : (isRhythm ? rhythmBadge.length + 2 : relInfo.label.length + 4) + mmlTag.length + 5;
+  const rightWidth = mmlTag.length + 2 + (state.activeChannel === 3
+    ? 0
+    : isRhythm ? rhythmBadge.length + 1 : relationWidth + octStr.length + 2);
   const scoreLimit = Math.max(x + 6, maxRight - rightWidth);
 
   const tokens = buildScoreTokens(
@@ -107,7 +98,8 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
       x += 2;
     }
     const label = tok.text;
-    if (x + label.length + 1 >= scoreLimit) {
+    const labelWidth = width(label);
+    if (x + labelWidth + 1 >= scoreLimit) {
       text(frame, x, row0Y, "…", { fg: COLORS.textMuted, bg: COLORS.bgPanel });
       break;
     }
@@ -126,12 +118,12 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
     text(frame, x, row0Y, label, style);
     const tokStep = tok.step;
     state.hitRegions.push({
-      rect: { x, y: row0Y, columns: label.length, rows: 1 },
+      rect: { x, y: row0Y, columns: labelWidth, rows: 1 },
       onClick: () => {
         state.cursorStep = tokStep;
       },
     });
-    x += label.length + 1;
+    x += labelWidth + 1;
   }
 
   let rx = maxRight - mmlTag.length;
@@ -155,28 +147,21 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
           });
         }
       } else {
-        const relW = 10;
-        rx -= relW + 1;
+        rx -= relationWidth + 1;
         if (rx > x) {
-          text(frame, rx, row0Y, relInfo.label, {
-            fg: relInfo.fg,
-            bg: relInfo.bg,
+          text(frame, rx, row0Y, relationBadge, {
+            ...RELATION_STYLE[state.penRelation],
             bold: state.penRelation !== "auto",
           });
           state.hitRegions.push({
-            rect: { x: rx, y: row0Y, columns: relW, rows: 1 },
+            rect: { x: rx, y: row0Y, columns: relationWidth, rows: 1 },
             onClick: () => {
               const idx = REL_CYCLE.indexOf(state.penRelation);
               state.penRelation = REL_CYCLE[(idx + 1) % REL_CYCLE.length];
-              setStatus(
-                state,
-                `다음 음 관계 → ${formatRelationBadge(state.penRelation).label.trim()}`,
-                "info",
-              );
+              announcePitchRelation(state);
             },
           });
         }
-        const octStr = `O${state.penOctave} `;
         rx -= octStr.length + 1;
         if (rx > x) {
           text(frame, rx, row0Y, octStr, { fg: COLORS.accentGold, bg: COLORS.bgPanel, bold: true });
@@ -191,10 +176,7 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
   let px = rect.x + 1;
 
   if (state.activeChannel === 3) {
-    const drumGuide =
-      state.inputMode === "pen"
-        ? "DRUM PEN: [1-7] or [K S C T H O L X] · Shift+Key:겹치기 · [0]쉼표 · [Bksp]지우기"
-        : "GRID MODE: ↑↓←→ + Enter/Click · [W] Kit · [^R] Groove · [V] Drum Pen";
+    const drumGuide = state.inputMode === "pen" ? ribbon.drumPen : ribbon.drumGrid;
     text(
       frame,
       px,
@@ -211,7 +193,8 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
     const isDotted = opt.dottedSteps !== opt.steps && state.defaultNoteLen === opt.dottedSteps;
     const sym = isDotted ? `${opt.symbol}.` : opt.symbol;
     const pill = `${opt.key}:${sym}${opt.beatsLabel}`;
-    if (px + pill.length + 1 >= maxRight) break;
+    const pillWidth = width(pill);
+    if (px + pillWidth + 1 >= maxRight) break;
 
     const style = isDotted
       ? { fg: COLORS.bgDeep, bg: COLORS.accentGold, bold: true }
@@ -223,21 +206,22 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
     const baseSteps = opt.steps;
     const dotSteps = opt.dottedSteps;
     state.hitRegions.push({
-      rect: { x: px, y: row1Y, columns: pill.length, rows: 1 },
+      rect: { x: px, y: row1Y, columns: pillWidth, rows: 1 },
       onClick: (_mx, _my, button) => {
         state.defaultNoteLen = button === "right" ? dotSteps : baseSteps;
         setStatus(
           state,
-          `박자 → ${durationSymbol(state.defaultNoteLen)} (${state.defaultNoteLen} steps)`,
+          status.duration(status.steps(durationSymbol(state.defaultNoteLen), state.defaultNoteLen)),
           "info",
         );
       },
     });
-    px += pill.length + 1;
+    px += pillWidth + 1;
   }
 
-  const dotPill = "⇧/⌥:점";
-  if (px + 8 < maxRight) {
+  const dotPill = ribbon.dotted;
+  const dotWidth = width(dotPill);
+  if (px + dotWidth + 1 < maxRight) {
     const isDotted =
       state.defaultNoteLen === 3 ||
       state.defaultNoteLen === 6 ||
@@ -249,25 +233,20 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
       bold: isDotted,
     });
     state.hitRegions.push({
-      rect: { x: px, y: row1Y, columns: 7, rows: 1 },
+      rect: { x: px, y: row1Y, columns: dotWidth, rows: 1 },
       onClick: () => {
         state.defaultNoteLen = toggleDottedDuration(state.defaultNoteLen);
         setStatus(
           state,
-          `점음표 토글 → ${durationSymbol(state.defaultNoteLen)} (${state.defaultNoteLen} steps)`,
+          status.dotted(durationSymbol(state.defaultNoteLen), state.defaultNoteLen),
           "info",
         );
       },
     });
-    px += 8;
+    px += dotWidth + 1;
   }
 
-  const penHint =
-    state.inputMode === "rhythm"
-      ? "←→:이동 · 0:쉼 삽입 · Home:첫음 · Bksp:이전 · [B]음정모드"
-      : state.inputMode === "pen"
-        ? "1-7음/0쉼(⇧♯⌥♭) · ↑↓=관계 · [B]박자모드 · T:이음"
-        : "GRID: 화살표+Enter · [V] 음정모드 · [B] 박자모드";
+  const penHint = ribbon.hints[state.inputMode];
   if (px + 10 < maxRight) {
     text(
       frame,

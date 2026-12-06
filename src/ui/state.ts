@@ -1,5 +1,6 @@
 import type { AudioEngine } from "../audio/engine.ts";
 import type { ChipSynth, PlayMode } from "../audio/synth.ts";
+import type { Messages } from "../i18n/index.ts";
 import type { PitchRelation } from "../model/notation.ts";
 import { UndoStack } from "../model/project.ts";
 import { getVisiblePitches } from "../model/theory.ts";
@@ -14,8 +15,10 @@ import type { HitRegion } from "./theme.ts";
 
 export type DialogKind = "songs" | "scale" | "chip" | "mml" | "rename" | "help" | "unsaved";
 export type InputMode = "pen" | "rhythm" | "grid";
+export type UnsavedAction = "quit" | "open";
 
 export interface AppState {
+  readonly messages: Messages;
   song: Song;
   synth: ChipSynth;
   audio: AudioEngine;
@@ -54,7 +57,7 @@ export interface AppState {
   saveDir?: string;
   songPath: string | null;
   savedSnapshot: string;
-  pendingAction: { label: string; run: () => void } | null;
+  pendingAction: { kind: UnsavedAction; run: () => void } | null;
   penCapacityAt: { pattern: number; step: number } | null;
 
   statusText: string;
@@ -178,6 +181,10 @@ export function focusChannelRegister(state: AppState, visibleRows?: number): voi
   if (visibleRows === undefined && state.pianoGridRows <= 0) {
     state.needsRegisterCenter = true;
   }
+}
+
+export function announcePitchRelation(state: AppState): void {
+  setStatus(state, state.messages.status.nextRelation(state.messages.ribbon.relation[state.penRelation]));
 }
 
 export function setStatus(

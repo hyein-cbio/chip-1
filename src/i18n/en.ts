@@ -1,0 +1,127 @@
+export const en = {
+  cli: {
+    help: `CHIP-1 — Handwritten Score Chiptune TUI DAW (vercel-labs/tui + tetorica-fm2612 WASM)
+
+Usage:
+  chip-1 [song.chip.json] [options]
+
+Options:
+  --lang <en|ko>         Interface language (default: en)
+  --preset <id>          Start with preset: overworld | lullaby | neon | boss | c64 | blank
+  --chip <id>            Override sound chip: nes | gameboy | ym2413 | sid | ym2612 | dsp
+  --export-wav <path>    Render song through its real sound chip to .wav and exit
+  --export-score <path>  Export interactive VexFlow Web Score (.html) and exit
+  --theme <paper|neon>   Default theme for --export-score (default: paper)
+  --no-audio             Omit embedded chip WAV audio in --export-score
+  --headless             Run without system audio output (visual-only)
+  -h, --help             Show this help message`,
+    invalidLanguage: "--lang requires either en or ko.",
+  },
+  footer: {
+    pen: "Space Play · 1–7 Notes / 0 Rest · B Rhythm · Ctrl+C Quit",
+    rhythm: "Space Play · qasdf Durations · ←→ Move · B Pitch · Ctrl+C Quit",
+    grid: "Space Play · Enter Note · V Pitch · B Rhythm · Ctrl+C Quit",
+  },
+  ribbon: {
+    modes: { pen: "✎ Pitch", rhythm: "♫ Rhythm", grid: "⊞ GRID" },
+    relation: { auto: "· Auto", up: "↗ Up", down: "↘ Down", same: "= Same" },
+    hints: {
+      pen: "1–7 Notes / 0 Rest · ↑↓= Direction · B Rhythm · T Tie",
+      rhythm: "←→ Move · 0 Insert Rest · Home First · Bksp Previous · B Pitch",
+      grid: "Arrows + Enter · V Pitch · B Rhythm",
+    },
+    drumPen: "Drums: 1–7 or K S C T H O L X · Shift Stack · 0 Rest · Bksp Erase",
+    drumGrid: "Grid: Arrows + Enter/Click · W Kit · Ctrl+R Groove · V Drum Pen",
+    dotted: "⇧/⌥:Dot",
+  },
+  unsaved: {
+    title: "Unsaved changes",
+    heading: (title: string) => `Unsaved changes in “${title}”.`,
+    quit: { save: "Save and quit", discard: "Quit without saving" },
+    open: { save: "Save and open", discard: "Open without saving" },
+    cancel: "Cancel",
+    hint: "Enter Confirm · Esc Cancel",
+    recoveryHint: "Ctrl+C Force quit (write recovery copy)",
+  },
+  help: {
+    title: "CHIP-1 Score & Chip Shortcuts",
+    composing: "Pitch & Rhythm Modes",
+    controls: "Chips & DAW Controls",
+    pitchRhythm: "Switch between Pitch and Rhythm modes",
+    degrees: "Enter scale degrees; advance at the end of a bar",
+    accidentals: "Sharps / flats (e.g. ⇧4 for ♯4, ⌥6 for ♭6)",
+    durations: "Set duration: 4, 2, 1, ½, or ¼ beats",
+    dotted: "Dotted duration (×1.5); . toggles the dot",
+    stamp: "In Rhythm mode, set length and advance to next note",
+    direction: "Next note: up / down / same",
+    reviseDirection: "Change the previous note's direction",
+    restTie: "Insert a rest / extend a note to tie it",
+    octave: "Lower / raise the starting octave",
+    erase: "Erase and rewind; in Rhythm mode, go back one note",
+    playback: "Play / pause",
+    grid: "Switch between Pitch and piano-roll Grid modes",
+    channel: "Select a channel (Lead/Harm/Bass/Drums)",
+    chip: "Choose a sound chip (NES/GB/FM/SID)",
+    patch: "Change patch; Ctrl+D changes pulse duty",
+    muteSolo: "Mute / solo a channel",
+    transpose: "Transpose the key by one semitone",
+    scale: "Choose key and scale / toggle scale lock",
+    pattern: "Previous / next pattern; switch playback mode",
+    openEditRiff: "Open a song / edit MML / generate a riff",
+    saveExportQuit: "Save JSON / export WAV / quit",
+    example: "Try it: 17654321 → B → s A q S a s s d → Space",
+    hint: "Esc Close · ↑/↓ Scroll",
+  },
+  status: {
+    pitchReady: "✎ Pitch mode: 1–7 Notes · 0 Rest · B Rhythm",
+    gridReady: "⊞ Grid: Arrows + Enter · 1–4 Select Channel",
+    rhythmReady: (index: number, total: number, item: string) =>
+      `♫ Rhythm mode (#${index}/${total} · ${item}): q/a/s/d/f (⇧/⌥ for dots)`,
+    rhythmNeedsNotes: "Enter notes in Pitch mode with 1–7, then press B for Rhythm mode.",
+    rhythmHint: "♫ Use q/a/s/d/f for durations or press B for Pitch mode.",
+    drumsHint: "Drums: use 1–7 or K S C T H O L X; 0 is a rest.",
+    penFull: (max: number) => `The last pattern (P${max}) is full. Move the cursor or erase with Backspace.`,
+    penAdvance: (pattern: string) => ` → ${pattern} (B: Rhythm)`,
+    penEnd: (max: number) => ` · End of P${max} (limit: ${max} patterns)`,
+    nextRelation: (relation: string) => `Next note → ${relation}`,
+    revisedRelation: (relation: string, degree: string, pitch: string) =>
+      `✎ Direction (${relation}) → ${degree} (${pitch})`,
+    duration: (label: string) => `Duration → ${label}`,
+    steps: (symbol: string, count: number) => `${symbol} (${count} ${count === 1 ? "step" : "steps"})`,
+    dotted: (symbol: string, count: number) => `Toggle dot → ${symbol} (${count} ${count === 1 ? "step" : "steps"})`,
+    beatLength: (symbol: string, beats: string, dotted: boolean) =>
+      `${symbol} ${dotted ? "dotted " : ""}${beats} ${beats === "1" ? "beat" : "beats"}`,
+    minimumDuration: (length: string) => `Duration → ${length} (minimum: 1 step)`,
+    tieNeedsNote: "Enter a note before pressing T to tie it.",
+    tieAtEnd: "This note already reaches the end of the bar.",
+    tied: (pitch: string, symbol: string, steps: number) => `✎ Tie → ${pitch} (${symbol}, ${steps} steps)`,
+    erased: (pitch: string, step: number) => `✎ Erased ${pitch} → step ${step}`,
+    transposed: (delta: string, key: string) => `Transposed (${delta} semitones) → ${key}`,
+    rest: "Rest (0)",
+    rhythmOverflow: (detail: string) => `♫ Not applied: ${detail}`,
+    nothingToStamp: "No notes or rests to edit.",
+    rhythmDone: (total: number, item: string, duration: string) =>
+      `♫ Finished #${total}/${total} (${item} → ${duration}). Press Space to play.`,
+    rhythmStamped: (index: number, total: number, item: string, duration: string, next: number, nextItem: string, pattern: string) =>
+      `♫ #${index}/${total} ${item} → ${duration} · Next #${next} ${nextItem} (${pattern})`,
+    relationReset: "Direction reset. Quit with Ctrl+C or [×].",
+    quitHint: "Quit with Ctrl+C, Ctrl+X, or [×].",
+    firstRhythmItem: "♫ Moved to first item (#1)",
+    lastRhythmItem: (total: number) => `♫ Moved to last item (#${total})`,
+    previousRhythmItem: (index: number, total: number, item: string) =>
+      `♫ Edit previous item #${index}/${total} (${item})`,
+    insertedRhythmRest: (steps: number) => `♫ Inserted rest (0) (+${steps} steps)`,
+    drumRest: (step: number) => `✎ Drum rest (0) → step ${step}`,
+    penRest: (duration: string, pattern: string, step: number) =>
+      `✎ Rest (0) (${duration}) → ${pattern} step ${step}`,
+    penOctave: (octave: number, pitch: string) => `✎ Starting octave → Oct ${octave} (1 = ${pitch})`,
+    saved: (filename: string) => `Saved ${filename}`,
+    saveFailed: (detail: string) => `Save failed: ${detail}`,
+    loaded: (title: string) => `Loaded “${title}”. Press Space to play.`,
+    audition: (channel: string, pitch: string, adjustment: string) => `Audition ${channel}: ${pitch}${adjustment}`,
+    placed: (pitch: string, step: number, adjustment: string) => `Placed ${pitch} @ step ${step}${adjustment}`,
+    foldedPitch: (chip: string, pitch: string) => ` (${chip} range → ${pitch})`,
+  },
+};
+
+export type Messages = typeof en;

@@ -289,7 +289,7 @@ describe("CHIP-1 TUI Handwritten Pen Mode & Multi-Chip UI (createTestApp)", () =
 
       const screen0 = app.screen().join("\n");
       assert.ok(screen0.includes("CHIP-1"));
-      assert.ok(screen0.includes("음정"));
+      assert.ok(screen0.includes("✎ Pitch"));
       assert.ok(screen0.includes("NES 2A03"));
 
       // 1. Left-hand duration keys (q/a/s/d/f) + BOTH Shift+F/D/S/A and Option+f/d/s/a dotted (x1.5)
@@ -468,7 +468,7 @@ describe("CHIP-1 TUI Handwritten Pen Mode & Multi-Chip UI (createTestApp)", () =
     assert.equal(ctrl.state.inputMode, "rhythm");
     assert.equal(ctrl.state.activePattern, 0);
     assert.equal(ctrl.state.rhythmNoteIndex, 0);
-    assert.ok(app.screen().join("\n").includes("박자"));
+    assert.ok(app.screen().join("\n").includes("♫ Rhythm"));
 
     // Pass 2 (<박자 모드>): stamp baroque dotted rhythm across 2 patterns:
     // s (4) + Option+a (3) + q (1) + Option+s (6) + a (2)  [= 16 steps -> P1!]

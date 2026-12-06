@@ -229,13 +229,13 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
         if (state.activeChannel !== 3) state.penRefMidi = pitch;
         state.synth.triggerPreview(state.activeChannel, pitch, state.defaultNoteLen);
         if (state.activeChannel === 3) {
-          setStatus(state, `Audition ${ch.name}: ${DRUM_LANES[pitch]?.name ?? "Drum"}`, "info");
+          setStatus(state, state.messages.status.audition(ch.name, DRUM_LANES[pitch]?.name ?? "Drum", ""), "info");
         } else {
           const played = foldMidiToChipRange(state.song.chip, state.activeChannel, pitch);
           const chipName = CHIP_ENGINE_MAP[state.song.chip]?.shortName ?? state.song.chip;
-          const noteSuffix =
-            played !== pitch ? ` (${chipName} 음역 한계 → ${midiToName(played)} 보정)` : "";
-          setStatus(state, `Audition ${ch.name}: ${midiToName(pitch)}${noteSuffix}`, "info");
+          const status = state.messages.status;
+          const adjustment = played !== pitch ? status.foldedPitch(chipName, midiToName(played)) : "";
+          setStatus(state, status.audition(ch.name, midiToName(pitch), adjustment), "info");
         }
       },
       onScroll: handleWheel,
@@ -373,15 +373,15 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
             if (state.activeChannel === 3) {
               setStatus(
                 state,
-                `Placed ${DRUM_LANES[pitch]?.name ?? "Drum"} @ step ${stepIdx + 1}`,
+                state.messages.status.placed(DRUM_LANES[pitch]?.name ?? "Drum", stepIdx + 1, ""),
                 "ok",
               );
             } else {
               const played = foldMidiToChipRange(state.song.chip, state.activeChannel, pitch);
               const chipName = CHIP_ENGINE_MAP[state.song.chip]?.shortName ?? state.song.chip;
-              const foldHint =
-                played !== pitch ? ` (${chipName} → ${midiToName(played)} 보정)` : "";
-              setStatus(state, `Placed ${midiToName(pitch)} @ step ${stepIdx + 1}${foldHint}`, "ok");
+              const status = state.messages.status;
+              const adjustment = played !== pitch ? status.foldedPitch(chipName, midiToName(played)) : "";
+              setStatus(state, status.placed(midiToName(pitch), stepIdx + 1, adjustment), "ok");
             }
           } else {
             setStatus(state, `Removed note @ step ${stepIdx + 1}`, "info");

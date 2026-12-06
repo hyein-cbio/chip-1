@@ -74,7 +74,11 @@ node src/index.ts --export-wav out.wav            # 곡을 실제 칩으로 렌�
 node src/index.ts --export-score out.html         # VexFlow 인터랙티브 웹 악보 내보내기 (HTML + 칩 오디오 포함, 오프라인, 엄격한 CSP)
 node src/index.ts --export-score out.html --theme neon --no-audio
 node src/index.ts --headless                      # 시스템 오디오 없이 화면만 사용
+node src/index.ts --lang ko                       # 한국어 화면으로 시작
+node src/index.ts --help --lang ko                # CLI 도움말을 한국어로 보기
 ```
+
+기본 언어는 영어(`en`)입니다. `--lang en|ko`를 지정하면 CLI 도움말, 터미널 작곡 화면, 단축키 안내, 저장 확인창의 언어를 선택할 수 있습니다. 다른 일부 화면은 아직 영어로 표시합니다. 곡 파일이나 내보낸 웹 악보에는 이 설정이 적용되지 않습니다.
 
 ## 테스트
 
