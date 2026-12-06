@@ -54,6 +54,19 @@ export function findNoteAt(notes: readonly Note[], step: number, pitch: number):
   return notes.find((n) => n.pitch === pitch && step >= n.step && step < n.step + n.length);
 }
 
+/** Check the full destination span without trimming or replacing another note. */
+export function canMoveNote(
+  pattern: Pattern, channel: ChannelId, note: Note, step: number, pitch: number,
+): boolean {
+  if (step < 0 || step + note.length > pattern.steps) return false;
+  const notes = pattern.notes[channel];
+  return notes.includes(note) && !notes.some((other) =>
+    other !== note &&
+    (channel !== 3 || pitch === other.pitch) &&
+    step < other.step + other.length && other.step < step + note.length,
+  );
+}
+
 /**
  * Toggles a note at (step, pitch) on a channel.
  * Returns { added: true, note } if placed, or { added: false } if removed.

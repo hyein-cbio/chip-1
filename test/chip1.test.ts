@@ -463,8 +463,8 @@ describe("CHIP-1 TUI Handwritten Pen Mode & Multi-Chip UI (createTestApp)", () =
     assert.equal(ctrl.state.activePattern, 1);
     assert.equal(ctrl.state.cursorStep, 0);
 
-    // Press 'b' -> enters <박자 모드> and automatically rewinds to P1 Note #1 (D5)!
-    app.type("b");
+    // Go back to P1, then enter Rhythm mode at its first note (D5).
+    app.type("[b");
     assert.equal(ctrl.state.inputMode, "rhythm");
     assert.equal(ctrl.state.activePattern, 0);
     assert.equal(ctrl.state.rhythmNoteIndex, 0);

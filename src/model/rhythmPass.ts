@@ -179,6 +179,13 @@ export function findGlobalEventIndex(
   return all.length - 1;
 }
 
+/** A rest can be edited from a bar boundary inside it without changing the earlier silence. */
+export function rhythmEventStart(event: GlobalEvent, restAnchor?: number): number {
+  return event.kind === "rest" && restAnchor !== undefined &&
+    restAnchor > event.globalStep && restAnchor < event.globalStep + event.length
+    ? restAnchor : event.globalStep;
+}
+
 export interface RhythmStampResult {
   appliedIndex: number;
   totalEvents: number;
@@ -201,17 +208,18 @@ export function stampRhythmOnEvent(
   channelId: ChannelId,
   eventIndex: number,
   newLength: number,
+  restAnchor?: number,
 ): RhythmStampResult | null {
   const all = flattenChannelEvents(song, channelId);
   if (all.length === 0) return null;
 
   const idx = Math.max(0, Math.min(all.length - 1, eventIndex));
   const target = all[idx];
-  const oldLen = target.length;
+  const prefixLength = rhythmEventStart(target, restAnchor) - target.globalStep;
   const clampedLen = Math.max(1, Math.min(24, newLength));
-  const delta = clampedLen - oldLen;
+  const delta = prefixLength + clampedLen - target.length;
 
-  target.length = clampedLen;
+  target.length = prefixLength + clampedLen;
   for (let j = idx + 1; j < all.length; j++) {
     all[j].globalStep = Math.max(0, all[j].globalStep + delta);
   }
@@ -258,12 +266,13 @@ export function insertRestBeforeEvent(
   channelId: ChannelId,
   eventIndex: number,
   restSteps: number,
+  restAnchor?: number,
 ): { patternIndex: number; step: number; spannedMultiBar: boolean; orderIncomplete: boolean } | null {
   const all = flattenChannelEvents(song, channelId);
   if (all.length === 0) return null;
 
   const idx = Math.max(0, Math.min(all.length - 1, eventIndex));
-  const pivotStep = all[idx].globalStep;
+  const pivotStep = rhythmEventStart(all[idx], restAnchor);
 
   const notes = flattenChannelNotes(song, channelId);
   for (const n of notes) {

@@ -1,7 +1,8 @@
-import { drawBox, type Frame, paint, type Rect, text } from "tui";
+import { drawBox, type Frame, type Key, paint, type Rect, text } from "tui";
 import { foldMidiToChipRange } from "../audio/chips.ts";
 import { scaleDegreeForMidi } from "../model/notation.ts";
-import { findNoteAt, toggleNoteInPattern } from "../model/project.ts";
+import { canMoveNote, findNoteAt, toggleNoteInPattern } from "../model/project.ts";
+import { findGlobalEventIndex } from "../model/rhythmPass.ts";
 import { isPitchInScale, isRootPitch, midiToName } from "../model/theory.ts";
 import { CHIP_ENGINE_MAP, DRUM_LANES, type ChannelId } from "../model/types.ts";
 import { drawScoreRibbon } from "./scoreRibbon.ts";
@@ -12,7 +13,74 @@ import {
   setStatus,
   type AppState,
 } from "./state.ts";
-import { COLORS } from "./theme.ts";
+import { COLORS, type HitRegion } from "./theme.ts";
+
+export function handlePianoNoteDrag(
+  state: AppState, mouse: NonNullable<Key["mouse"]>, target: HitRegion | undefined,
+): boolean {
+  const cell = target?.pianoCell;
+  const pattern = getActivePattern(state);
+  const channel = state.activeChannel;
+  if (mouse.action === "press") {
+    state.noteDrag = null;
+    if (mouse.button !== "left" || !cell) return false;
+    const note = findNoteAt(pattern.notes[channel], cell.step, cell.pitch);
+    if (!note) return false;
+    // Occupied cells toggle only on release, so grabbing a note never erases it.
+    state.noteDrag = { pattern, channel, note, source: cell, moved: false, preview: null };
+    return true;
+  }
+
+  const drag = state.noteDrag;
+  if (!drag) return false;
+  if (mouse.action === "move" || mouse.action.startsWith("scroll-")) {
+    state.noteDrag = null;
+    return mouse.action === "move";
+  }
+  const release = mouse.action === "release" && (mouse.button === "left" || mouse.button === "none");
+  if (!release && !(mouse.action === "drag" && mouse.button === "left")) return false;
+  if (release || drag.pattern !== pattern || drag.channel !== channel) state.noteDrag = null;
+  if (drag.pattern !== pattern || drag.channel !== channel || !pattern.notes[channel].includes(drag.note)) return true;
+
+  const sameCell = cell?.step === drag.source.step && cell.pitch === drag.source.pitch;
+  if (!sameCell) drag.moved = true;
+  if (!cell || sameCell) {
+    drag.preview = null;
+    if (release && sameCell && !drag.moved) target?.onClick(mouse.x, mouse.y, "left");
+    return true;
+  }
+
+  // Keep the grabbed segment (not necessarily the note head) under the pointer.
+  const step = cell.step - (drag.source.step - drag.note.step);
+  const pitch = cell.pitch;
+  const valid = canMoveNote(pattern, channel, drag.note, step, pitch);
+  if (!release) {
+    drag.preview = valid ? { ...drag.note, step, pitch } : null;
+    return true;
+  }
+  const status = state.messages.status;
+  if (!valid) {
+    setStatus(state, status.noteMoveBlocked, "warn");
+    return true;
+  }
+
+  state.undo.push(state.song);
+  drag.note.step = step;
+  drag.note.pitch = pitch;
+  pattern.notes[channel].sort((a, b) => a.step - b.step || a.pitch - b.pitch);
+  state.cursorStep = step;
+  state.cursorRow = cell.row;
+  state.lastWrittenStep = null;
+  state.lastWrittenPitch = null;
+  state.penCapacityAt = null;
+  if (channel !== 3) state.penRefMidi = pitch;
+  if (state.inputMode === "rhythm") {
+    state.rhythmNoteIndex = findGlobalEventIndex(state.song, channel, state.activePattern, step);
+  }
+  state.synth.triggerPreview(channel, pitch, drag.note.length);
+  setStatus(state, status.noteMoved(channel === 3 ? DRUM_LANES[pitch].name : midiToName(pitch), step + 1), "ok");
+  return true;
+}
 
 function isBlackKey(midi: number): boolean {
   const n = ((midi % 12) + 12) % 12;
@@ -118,9 +186,9 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
     if (isPlayhead) {
       const padL = Math.floor((cellW - 1) / 2);
       label = " ".repeat(padL) + "▼" + " ".repeat(Math.max(0, cellW - padL - 1));
-    } else if (isCursorCol && (state.inputMode === "pen" || state.inputMode === "rhythm")) {
+    } else if (isCursorCol && state.inputMode !== "grid") {
       const padL = Math.floor((cellW - 1) / 2);
-      const icon = state.inputMode === "rhythm" ? "♫" : "✎";
+      const icon = state.inputMode === "rhythm" ? "♫" : state.inputMode === "repitch" ? "↻" : "✎";
       label = " ".repeat(padL) + icon + " ".repeat(Math.max(0, cellW - padL - 1));
     } else if (isBeat) {
       label = `${s / 4 + 1}`.padEnd(cellW, " ");
@@ -133,7 +201,8 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
       : isCursorCol
         ? {
             fg: COLORS.bgDeep,
-            bg: state.inputMode === "rhythm" ? COLORS.accentGold : COLORS.accentCyan,
+            bg: state.inputMode === "rhythm" ? COLORS.accentGold
+              : state.inputMode === "repitch" ? COLORS.accentPink : COLORS.accentCyan,
             bold: true,
           }
         : isBeat
@@ -157,6 +226,8 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
   state.scrollRow = Math.max(0, Math.min(maxScroll, state.scrollRow));
 
   const activeNotes = pattern.notes[state.activeChannel];
+  const drag = state.noteDrag;
+  const preview = drag?.pattern === pattern && drag.channel === state.activeChannel ? drag.preview : null;
   const ghostChannels: ChannelId[] =
     state.showGhostNotes && state.activeChannel !== 3
       ? ([0, 1, 2] as ChannelId[]).filter((id) => id !== state.activeChannel)
@@ -256,11 +327,13 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
       const sx = gridX + s * cellW;
       const isBeat = s % 4 === 0;
       const isPlayhead = isPlayingThisPattern && pb.step === s;
-      const isPenCol =
-        (state.inputMode === "pen" || state.inputMode === "rhythm") && state.cursorStep === s;
+      const isPenCol = state.inputMode !== "grid" && state.cursorStep === s;
       const isCursor = isCursorRow && state.cursorStep === s;
 
-      const note = findNoteAt(activeNotes, s, pitch);
+      const existing = findNoteAt(activeNotes, s, pitch);
+      const note = preview?.pitch === pitch && s >= preview.step && s < preview.step + preview.length
+        ? preview
+        : preview && existing === drag?.note ? undefined : existing;
 
       let ghostColor: `#${string}` | null = null;
       if (!note && ghostChannels.length > 0) {
@@ -303,13 +376,15 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
           state.cursorStep >= note.step &&
           state.cursorStep < note.step + note.length;
 
-        const style = isRhythmSelectedNote
-          ? { fg: COLORS.bgDeep, bg: COLORS.accentGold, bold: true }
-          : isCursor
-            ? { fg: COLORS.bgDeep, bg: COLORS.textMain, bold: true }
-            : isPlayhead
-              ? { fg: COLORS.textMain, bg: noteColor, bold: true }
-              : { fg: noteColor, bg: cellBg, bold: isStart };
+        const style = note === preview
+          ? { fg: COLORS.bgDeep, bg: COLORS.accentCyan, bold: true }
+          : isRhythmSelectedNote
+            ? { fg: COLORS.bgDeep, bg: COLORS.accentGold, bold: true }
+            : isCursor
+              ? { fg: COLORS.bgDeep, bg: COLORS.textMain, bold: true }
+              : isPlayhead
+                ? { fg: COLORS.textMain, bg: noteColor, bold: true }
+                : { fg: noteColor, bg: cellBg, bold: isStart };
 
         text(frame, sx, y, glyph.slice(0, cellW), style);
       } else if (ghostColor) {
@@ -339,6 +414,7 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
       const stepIdx = s;
       state.hitRegions.push({
         rect: { x: sx, y, columns: cellW, rows: 1 },
+        pianoCell: { step: stepIdx, pitch, row: rowIdx },
         onClick: (_mx, _my, button) => {
           state.cursorStep = stepIdx;
           state.cursorRow = rowIdx;

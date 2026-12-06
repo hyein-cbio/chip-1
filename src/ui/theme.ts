@@ -37,8 +37,15 @@ export const CHIP1_THEME: Theme = {
   match: { fg: COLORS.accentGold, bold: true },
 };
 
+export interface PianoCell {
+  step: number;
+  pitch: number;
+  row: number;
+}
+
 export interface HitRegion {
   rect: Rect;
+  pianoCell?: PianoCell;
   onClick: (x: number, y: number, button: "left" | "right" | "middle") => void;
   onScroll?: (direction: "up" | "down") => void;
 }

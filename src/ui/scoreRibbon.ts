@@ -7,6 +7,7 @@ import {
   toggleDottedDuration,
 } from "../model/notation.ts";
 import { flattenChannelEvents } from "../model/rhythmPass.ts";
+import { toggleRepitch } from "./pitchEntry.ts";
 import { announcePitchRelation, getActivePattern, setStatus, type AppState } from "./state.ts";
 import { COLORS } from "./theme.ts";
 
@@ -42,7 +43,8 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
   const maxRight = rect.x + rect.columns - 1;
 
   const modeBadge = ` ${ribbon.modes[state.inputMode]} `;
-  const modeBg =
+  const isRepitch = state.inputMode === "repitch";
+  const modeBg = isRepitch ? COLORS.accentPink :
     state.inputMode === "rhythm"
       ? COLORS.accentGold
       : state.inputMode === "pen"
@@ -74,14 +76,16 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
   const allChNotes = isRhythm ? flattenChannelEvents(state.song, state.activeChannel) : [];
   const relationBadge = ` ${ribbon.relation[state.penRelation]} `;
   const relationWidth = width(relationBadge);
-  const octStr = `O${state.penOctave} `;
+  const positionBadge = state.repitch
+    ? ` #${Math.min(state.repitch.index + 1, notes.length)}/${notes.length} `
+    : `O${state.penOctave} `;
   const rhythmBadge = isRhythm
     ? ` #${Math.min(allChNotes.length, state.rhythmNoteIndex + 1)}/${allChNotes.length} `
     : "";
   const mmlTag = "[^M:MML]";
   const rightWidth = mmlTag.length + 2 + (state.activeChannel === 3
     ? 0
-    : isRhythm ? rhythmBadge.length + 1 : relationWidth + octStr.length + 2);
+    : isRhythm ? rhythmBadge.length + 1 : relationWidth + width(positionBadge) + 2);
   const scoreLimit = Math.max(x + 6, maxRight - rightWidth);
 
   const tokens = buildScoreTokens(
@@ -110,17 +114,16 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
     const style = coversPlay
       ? { fg: COLORS.bgDeep, bg: COLORS.accentGold, bold: true }
       : coversPen
-        ? { fg: COLORS.bgDeep, bg: isRhythm ? COLORS.accentGold : ch.color, bold: true }
+        ? { fg: COLORS.bgDeep, bg: isRhythm || isRepitch ? modeBg : ch.color, bold: true }
         : tok.isRest
           ? { fg: COLORS.textMuted, bg: COLORS.bgPanel }
           : { fg: ch.color, bg: COLORS.bgPanel };
 
     text(frame, x, row0Y, label, style);
-    const tokStep = tok.step;
     state.hitRegions.push({
       rect: { x, y: row0Y, columns: labelWidth, rows: 1 },
-      onClick: () => {
-        state.cursorStep = tokStep;
+      onClick: (_x, _y, button) => {
+        if (button === "left") state.selectScoreToken?.(tok.step, tok.isRest);
       },
     });
     x += labelWidth + 1;
@@ -162,9 +165,9 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
             },
           });
         }
-        rx -= octStr.length + 1;
+        rx -= width(positionBadge) + 1;
         if (rx > x) {
-          text(frame, rx, row0Y, octStr, { fg: COLORS.accentGold, bg: COLORS.bgPanel, bold: true });
+          text(frame, rx, row0Y, positionBadge, { fg: isRepitch ? modeBg : COLORS.accentGold, bg: COLORS.bgPanel, bold: true });
         }
       }
     }
@@ -188,13 +191,33 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
     return;
   }
 
+  const repitchLabel = `[${ribbon.repitchButton}]`;
+  const repitchWidth = width(repitchLabel);
+  const repitchX = maxRight - repitchWidth;
+  const paletteRight = repitchX - 1;
+  const paletteRect = { x: rect.x, y: row1Y, columns: paletteRight - rect.x, rows: 1 };
+  text(frame, repitchX, row1Y, repitchLabel, {
+    fg: isRepitch ? COLORS.bgDeep : COLORS.accentPink,
+    bg: isRepitch ? COLORS.accentPink : COLORS.bgPanel,
+    bold: true,
+  });
+  state.hitRegions.push({
+    rect: { x: repitchX, y: row1Y, columns: repitchWidth, rows: 1 },
+    onClick: (_x, _y, button) => { if (button === "left") toggleRepitch(state); },
+  });
+
+  if (isRepitch) {
+    text(frame, px, row1Y, ribbon.hints.repitch, { fg: modeBg, bg: COLORS.bgDeep }, paletteRect);
+    return;
+  }
+
   for (const opt of DURATION_OPTIONS) {
     const isBase = state.defaultNoteLen === opt.steps;
     const isDotted = opt.dottedSteps !== opt.steps && state.defaultNoteLen === opt.dottedSteps;
     const sym = isDotted ? `${opt.symbol}.` : opt.symbol;
     const pill = `${opt.key}:${sym}${opt.beatsLabel}`;
     const pillWidth = width(pill);
-    if (px + pillWidth + 1 >= maxRight) break;
+    if (px + pillWidth > paletteRight) break;
 
     const style = isDotted
       ? { fg: COLORS.bgDeep, bg: COLORS.accentGold, bold: true }
@@ -203,12 +226,16 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
         : { fg: COLORS.textDim, bg: COLORS.bgPanel };
 
     text(frame, px, row1Y, pill, style);
-    const baseSteps = opt.steps;
-    const dotSteps = opt.dottedSteps;
     state.hitRegions.push({
       rect: { x: px, y: row1Y, columns: pillWidth, rows: 1 },
       onClick: (_mx, _my, button) => {
-        state.defaultNoteLen = button === "right" ? dotSteps : baseSteps;
+        if (button === "middle") return;
+        const dotted = button === "right";
+        if (state.inputMode === "rhythm") {
+          state.stampRhythmKey?.(opt.key, dotted);
+          return;
+        }
+        state.defaultNoteLen = dotted ? opt.dottedSteps : opt.steps;
         setStatus(
           state,
           status.duration(status.steps(durationSymbol(state.defaultNoteLen), state.defaultNoteLen)),
@@ -221,7 +248,7 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
 
   const dotPill = ribbon.dotted;
   const dotWidth = width(dotPill);
-  if (px + dotWidth + 1 < maxRight) {
+  if (px + dotWidth <= paletteRight) {
     const isDotted =
       state.defaultNoteLen === 3 ||
       state.defaultNoteLen === 6 ||
@@ -247,7 +274,7 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
   }
 
   const penHint = ribbon.hints[state.inputMode];
-  if (px + 10 < maxRight) {
+  if (px + 10 < paletteRight) {
     text(
       frame,
       px,
@@ -262,7 +289,7 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
               : COLORS.accentPurple,
         bg: COLORS.bgDeep,
       },
-      { x: rect.x, y: row1Y, columns: rect.columns, rows: 1 },
+      paletteRect,
     );
   }
 }

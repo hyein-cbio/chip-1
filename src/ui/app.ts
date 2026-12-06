@@ -22,12 +22,10 @@ import {
   DURATION_OPTIONS,
   durationSymbol,
   formatRelativeDegree,
-  MAC_OPTION_DEGREE_MAP,
   MAC_OPTION_DURATION_MAP,
   midiToRelativeDegree,
   type PitchRelation,
   resolveRelativeDegreePitch,
-  SHIFT_DEGREE_MAP,
   toggleDottedDuration,
 } from "../model/notation.ts";
 import { createOverworldQuest } from "../model/presets.ts";
@@ -44,7 +42,9 @@ import {
   findGlobalEventIndex,
   findPrecedingGlobalPitch,
   flattenChannelEvents,
+  type GlobalEvent,
   insertRestBeforeEvent,
+  rhythmEventStart,
   RhythmOverflowError,
   stampRhythmOnEvent,
 } from "../model/rhythmPass.ts";
@@ -64,10 +64,20 @@ import {
   MELODIC_STYLES,
   PULSE_DUTIES,
   type Song,
+  STEPS_PER_PATTERN,
 } from "../model/types.ts";
 import { addPattern, appendOrderPattern, drawArranger, jumpToOrderSlot, removeOrderSlot } from "./arranger.ts";
 import { drawActiveDialog } from "./dialogs.ts";
-import { drawPianoRoll } from "./pianoRoll.ts";
+import { drawPianoRoll, handlePianoNoteDrag } from "./pianoRoll.ts";
+import {
+  currentRepitch,
+  handleRepitchKey,
+  leaveRepitch,
+  readDegreeKey,
+  restoreRepitchPosition,
+  selectRepitchNote,
+  toggleRepitch,
+} from "./pitchEntry.ts";
 import { drawSidebar } from "./sidebar.ts";
 import {
   announcePitchRelation,
@@ -436,11 +446,6 @@ function writePenRelativeDegree(
   const prevMidi = findPrecedingPitch(state, step);
   const relUsed = state.penRelation;
 
-  // Remember where a fresh pitch phrase started so pressing B rewinds straight to its Note #1!
-  if (step === 0 && prevMidi === null) {
-    state.phraseStartPattern = state.activePattern;
-  }
-
   const pitch = resolveRelativeDegreePitch(
     degree,
     accidental,
@@ -768,11 +773,14 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     pianoGridRows: 0,
     needsRegisterCenter: true,
     defaultNoteLen: 2, // 반박자 (a)
+    noteDrag: null,
+    scoreSelection: null,
+    repitch: null,
     penOctave: 5,
     penRefMidi: 72,
     penRelation: "auto",
-    phraseStartPattern: 0,
     rhythmNoteIndex: 0,
+    rhythmRestAnchor: null,
     lastWrittenStep: null,
     lastWrittenPitch: null,
     dialog: null,
@@ -823,7 +831,9 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
   };
 
   const applySong = (song: Song): void => {
+    leaveRepitch(state);
     state.song = song;
+    state.rhythmRestAnchor = null;
     synth.setSong(song);
     state.activePattern = Math.max(0, Math.min(song.patterns.length - 1, state.activePattern));
     state.synth.setActivePattern(state.activePattern);
@@ -841,7 +851,9 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       setStatus(state, "Nothing to undo", "info");
       return false;
     }
+    const repitch = state.repitch;
     applySong(prev);
+    restoreRepitchPosition(state, repitch, false);
     setStatus(state, "Undo", "info");
     return true;
   };
@@ -852,7 +864,9 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       setStatus(state, "Nothing to redo", "info");
       return false;
     }
+    const repitch = state.repitch;
     applySong(next);
+    restoreRepitchPosition(state, repitch, true);
     setStatus(state, "Redo", "info");
     return true;
   };
@@ -997,14 +1011,22 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     );
   };
 
-  const focusRhythmNote = (eventIndex: number, audition = true): boolean => {
+  const currentRhythmRestAnchor = (): number | undefined => {
+    const anchor = state.rhythmRestAnchor;
+    return anchor && state.inputMode === "rhythm" && anchor.index === state.rhythmNoteIndex &&
+      anchor.step === state.activePattern * STEPS_PER_PATTERN + state.cursorStep ? anchor.step : undefined;
+  };
+
+  const focusRhythmNote = (eventIndex: number, audition = true, restAnchor?: number): boolean => {
     const all = flattenChannelEvents(state.song, state.activeChannel);
     if (all.length === 0) return false;
     const idx = clamp(eventIndex, 0, all.length - 1);
     const ev = all[idx];
-    const patIdx = Math.min(state.song.patterns.length - 1, Math.floor(ev.globalStep / 16));
-    const localStep = ev.globalStep - patIdx * 16;
+    const start = rhythmEventStart(ev, restAnchor);
+    const patIdx = Math.floor(start / STEPS_PER_PATTERN);
+    const localStep = start % STEPS_PER_PATTERN;
     state.rhythmNoteIndex = idx;
+    state.rhythmRestAnchor = start > ev.globalStep ? { index: idx, step: start } : null;
     state.activePattern = patIdx;
     state.patternPageAnchor = null;
     state.synth.setActivePattern(patIdx);
@@ -1019,6 +1041,53 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     return true;
   };
 
+  const scoreSelectionIsCurrent = (): boolean => {
+    const selected = state.scoreSelection;
+    return selected !== null && selected.channel === state.activeChannel &&
+      selected.pattern === getActivePattern(state) && selected.note.step === state.cursorStep &&
+      selected.pattern.notes[selected.channel].includes(selected.note);
+  };
+
+  const scoreEventIndex = (events: readonly GlobalEvent[], step: number, isRest: boolean): number => {
+    const at = state.activePattern * STEPS_PER_PATTERN + step;
+    return events.findIndex((event) => isRest
+      ? event.kind === "rest" && event.globalStep <= at && at < event.globalStep + event.length
+      : event.kind === "note" && event.globalStep === at);
+  };
+
+  const announceRhythmSelection = (events: readonly GlobalEvent[]): void => {
+    const status = state.messages.status;
+    const current = events[state.rhythmNoteIndex];
+    const label = current.kind === "rest" ? status.rest : midiToName(current.pitch);
+    setStatus(state, status.rhythmReady(state.rhythmNoteIndex + 1, events.length, label), "ok");
+  };
+
+  const selectScoreToken = (step: number, isRest: boolean): void => {
+    if (state.inputMode === "repitch") {
+      if (!isRest) selectRepitchNote(state, step);
+      return;
+    }
+    const channel = state.activeChannel;
+    state.scoreSelection = null;
+    if (state.inputMode === "rhythm" && channel !== 3) {
+      const events = flattenChannelEvents(state.song, channel);
+      const index = scoreEventIndex(events, step, isRest);
+      if (index >= 0 && focusRhythmNote(index, false, state.activePattern * STEPS_PER_PATTERN)) {
+        announceRhythmSelection(events);
+      }
+      return;
+    }
+    state.cursorStep = step;
+    if (channel === 3 || isRest) return;
+    const pattern = getActivePattern(state);
+    const note = pattern.notes[channel].find((candidate) => candidate.step === step);
+    if (!note) return;
+    state.scoreSelection = { pattern, channel, note };
+    state.penRefMidi = note.pitch;
+    syncCursorRowToPitch(state, note.pitch);
+    setStatus(state, state.messages.status.scoreNoteSelected(midiToName(note.pitch)), "info");
+  };
+
   const toggleRhythmMode = (): void => {
     const status = state.messages.status;
     if (state.activeChannel === 3) {
@@ -1027,27 +1096,31 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     }
     if (state.inputMode === "rhythm") {
       state.inputMode = "pen";
-      state.phraseStartPattern = state.activePattern;
+      state.rhythmRestAnchor = null;
       setStatus(state, status.pitchReady, "info");
       return;
     }
+    leaveRepitch(state);
     const all = flattenChannelEvents(state.song, state.activeChannel);
     if (all.length === 0) {
       setStatus(state, status.rhythmNeedsNotes, "warn");
       return;
     }
+    const barStart = state.activePattern * STEPS_PER_PATTERN;
+    const barEnd = barStart + getActivePattern(state).steps;
+    const selectedIndex = scoreSelectionIsCurrent() ? scoreEventIndex(all, state.cursorStep, false) : -1;
+    const startIndex = selectedIndex >= 0 ? selectedIndex : all.findIndex((event) =>
+      event.globalStep < barEnd && (event.globalStep >= barStart ||
+        (event.kind === "rest" && event.globalStep + event.length > barStart)),
+    );
+    if (startIndex < 0) {
+      setStatus(state, status.rhythmPatternEmpty(`P${state.activePattern + 1}`), "warn");
+      return;
+    }
     state.inputMode = "rhythm";
-    const startPat =
-      state.song.patterns[state.phraseStartPattern]?.notes[state.activeChannel]?.length
-        ? state.phraseStartPattern
-        : state.song.patterns[state.activePattern]?.notes[state.activeChannel]?.length
-          ? state.activePattern
-          : 0;
-    const firstIdx = findGlobalEventIndex(state.song, state.activeChannel, startPat, 0);
-    focusRhythmNote(Math.max(0, firstIdx), true);
-    const cur = all[state.rhythmNoteIndex];
-    const curLabel = cur.kind === "rest" ? status.rest : midiToName(cur.pitch);
-    setStatus(state, status.rhythmReady(state.rhythmNoteIndex + 1, all.length, curLabel), "ok");
+    state.scoreSelection = null;
+    focusRhythmNote(startIndex, true, barStart);
+    announceRhythmSelection(all);
   };
 
   const stampRhythmKey = (baseKey: string, dotted: boolean): boolean => {
@@ -1060,7 +1133,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
 
     let res: ReturnType<typeof stampRhythmOnEvent>;
     try {
-      res = stampRhythmOnEvent(state.song, state.activeChannel, state.rhythmNoteIndex, steps);
+      res = stampRhythmOnEvent(state.song, state.activeChannel, state.rhythmNoteIndex, steps, currentRhythmRestAnchor());
     } catch (err) {
       if (!(err instanceof RhythmOverflowError)) throw err;
       setStatus(state, status.rhythmOverflow(err.message), "warn");
@@ -1082,6 +1155,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     }
 
     const finished = res.appliedIndex + 1 >= res.totalEvents;
+    state.rhythmRestAnchor = null;
     state.rhythmNoteIndex = res.nextIndex;
     state.activePattern = res.nextPatternIndex;
     state.patternPageAnchor = null;
@@ -1123,6 +1197,8 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
   state.openMmlDialog = openMmlDialog;
   state.transposeKey = transposeKey;
   state.toggleRhythmMode = toggleRhythmMode;
+  state.selectScoreToken = selectScoreToken;
+  state.stampRhythmKey = stampRhythmKey;
   state.requestQuit = requestQuit;
   state.openSongsDialog = openSongsDialog;
   state.openSong = openSong;
@@ -1134,10 +1210,14 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
   const view = (frame: Frame): void => {
     frameRef = frame;
     state.hitRegions.length = 0;
+    if (state.inputMode === "repitch") currentRepitch(state);
 
     const pb = state.synth.getPlaybackState();
-    if (pb.playing && state.playMode === "song" && pb.orderIndex !== lastOrderIdx) {
+    // A pitch-only or rhythm pass owns the editor cursor while playback advances.
+    if (pb.playing && state.playMode === "song" && state.inputMode !== "rhythm" &&
+      state.inputMode !== "repitch" && pb.orderIndex !== lastOrderIdx) {
       lastOrderIdx = pb.orderIndex;
+      if (state.activePattern !== pb.patternIndex) state.noteDrag = null;
       state.activePattern = pb.patternIndex;
     } else if (!pb.playing) {
       lastOrderIdx = -1;
@@ -1171,7 +1251,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     state.activeChannel = chId;
     state.lastWrittenStep = null;
     state.penRelation = "auto";
-    state.phraseStartPattern = state.activePattern;
+    state.rhythmRestAnchor = null;
     if (chId === 3 && state.inputMode === "rhythm") {
       state.inputMode = "pen";
     }
@@ -1204,20 +1284,29 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
   };
 
   const keys = (key: Key, frame: Frame): boolean => {
+    const hadDrag = state.noteDrag !== null;
     const handled = handleKey(key, frame);
+    if (state.repitch) currentRepitch(state);
+    if (state.scoreSelection && !scoreSelectionIsCurrent()) state.scoreSelection = null;
+    if (state.rhythmRestAnchor && currentRhythmRestAnchor() === undefined) state.rhythmRestAnchor = null;
     const guard = state.penCapacityAt;
     if (guard && (guard.pattern !== state.activePattern || guard.step !== state.cursorStep)) {
       state.penCapacityAt = null;
     }
-    return handled;
+    return handled || (hadDrag && state.noteDrag === null);
   };
 
   const handleKey = (key: Key, _frame: Frame): boolean => {
     // 1. Mouse events
     if (key.name === "mouse" && key.mouse) {
       const m = key.mouse;
+      const target = m.action === "press" || state.noteDrag ? hitTest(state.hitRegions, m.x, m.y) : undefined;
+      if (state.inputMode === "repitch" && target?.pianoCell && m.action === "press") {
+        if (m.button === "left") selectRepitchNote(state, target.pianoCell.step, target.pianoCell.pitch);
+        return true;
+      }
+      if ((m.action === "press" || state.noteDrag) && handlePianoNoteDrag(state, m, target)) return true;
       if (m.action === "press" && (m.button === "left" || m.button === "right" || m.button === "middle")) {
-        const target = hitTest(state.hitRegions, m.x, m.y);
         if (!target) return false;
         target.onClick(m.x, m.y, m.button);
         return true;
@@ -1238,9 +1327,17 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       return false;
     }
 
+    const canceledDrag = state.noteDrag !== null;
+    state.noteDrag = null;
+    if (canceledDrag && key.name === "escape") return true;
+
     const status = state.messages.status;
 
     // 2. Universal Ctrl+ shortcuts
+    if (matchesShortcut(key, "ctrl+u")) {
+      toggleRepitch(state);
+      return true;
+    }
     if (matchesShortcut(key, "ctrl+s")) {
       saveCurrentSong();
       return true;
@@ -1262,6 +1359,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       return true;
     }
     if (matchesShortcut(key, "ctrl+r")) {
+      if (state.inputMode === "repitch") return true;
       doRiffGenerate();
       return true;
     }
@@ -1336,6 +1434,10 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
 
     // Esc when no dialog is open: quick exit hint or Esc twice to quit safely
     if (key.name === "escape" && !state.dialog) {
+      if (state.inputMode === "repitch") {
+        leaveRepitch(state, true);
+        return true;
+      }
       if (state.penRelation !== "auto") {
         state.penRelation = "auto";
         setStatus(state, status.relationReset, "info");
@@ -1367,14 +1469,18 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       return true;
     }
 
-    const pattern = getActivePattern(state);
-    const rows = getChannelRows(state);
-
     if (key.name === "tab") {
       const delta = key.shift ? 3 : 1;
       selectChannel(((state.activeChannel + delta) % 4) as ChannelId);
       return true;
     }
+
+    if (state.inputMode === "repitch" &&
+      !(key.name === "char" && !key.alt && !key.ctrl && [" ", "?", "b", "B", "v", "V", "[", "]"].includes(key.text))) {
+      return handleRepitchKey(state, key);
+    }
+    const pattern = getActivePattern(state);
+    const rows = getChannelRows(state);
 
     if (key.name === "up") {
       if (key.alt) {
@@ -1566,8 +1672,8 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     }
 
     if ((ch === "v" || ch === "V") && !key.alt) {
+      leaveRepitch(state);
       state.inputMode = state.inputMode === "grid" ? "pen" : "grid";
-      if (state.inputMode === "pen") state.phraseStartPattern = state.activePattern;
       setStatus(
         state,
         state.inputMode === "pen" ? status.pitchReady : status.gridReady,
@@ -1622,6 +1728,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       }
       if (ch === "0" || ch === "r" || ch === "R") {
         const before = cloneSong(state.song);
+        const restAnchor = currentRhythmRestAnchor();
         let moved: ReturnType<typeof insertRestBeforeEvent>;
         try {
           moved = insertRestBeforeEvent(
@@ -1629,6 +1736,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
             state.activeChannel,
             state.rhythmNoteIndex,
             state.defaultNoteLen,
+            restAnchor,
           );
         } catch (err) {
           if (!(err instanceof RhythmOverflowError)) throw err;
@@ -1641,6 +1749,14 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
           state.patternPageAnchor = null;
           state.synth.setActivePattern(moved.patternIndex);
           state.cursorStep = moved.step;
+          // Inserting a rest can add a new event before the selected note.
+          state.rhythmNoteIndex = findGlobalEventIndex(
+            state.song, state.activeChannel, moved.patternIndex, moved.step,
+          );
+          state.rhythmRestAnchor = restAnchor === undefined ? null : {
+            index: state.rhythmNoteIndex,
+            step: moved.patternIndex * STEPS_PER_PATTERN + moved.step,
+          };
           if (moved.spannedMultiBar && state.playMode === "pattern") {
             state.playMode = "song";
             state.synth.setPlayMode("song");
@@ -1727,29 +1843,10 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
 
       // ── MELODIC PEN MODE ─────────────────────────────────────────────────
 
-      // A. Flat relative degree: Option + 1..7 (Esc/Alt mode OR macOS ¡™£¢∞§¶)
-      if (key.alt && ch >= "1" && ch <= "7") {
-        writePenRelativeDegree(state, parseInt(ch, 10), -1);
-        return true;
-      }
-      if (MAC_OPTION_DEGREE_MAP[ch] !== undefined) {
-        writePenRelativeDegree(state, MAC_OPTION_DEGREE_MAP[ch], -1);
-        return true;
-      }
-
-      // B. Sharp relative degree: Shift + 1..7 (! @ # $ % ^ & OR shift + 1..7)
-      if (SHIFT_DEGREE_MAP[ch] !== undefined) {
-        writePenRelativeDegree(state, SHIFT_DEGREE_MAP[ch], 1);
-        return true;
-      }
-      if (key.shift && ch >= "1" && ch <= "7") {
-        writePenRelativeDegree(state, parseInt(ch, 10), 1);
-        return true;
-      }
-
-      // C. Natural relative degree: 1..7 (도 레 미 파 솔 라 시)
-      if (ch >= "1" && ch <= "7") {
-        writePenRelativeDegree(state, parseInt(ch, 10), 0);
+      // A–C. Natural, flat, or sharp relative degrees.
+      const degree = readDegreeKey(key);
+      if (degree) {
+        writePenRelativeDegree(state, degree.degree, degree.accidental);
         return true;
       }
 

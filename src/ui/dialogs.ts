@@ -603,6 +603,7 @@ function drawHelpDialog(frame: Frame, state: AppState): void {
   // Keep the shortcuts themselves shared between both languages.
   const composing = [
     ["B", m.pitchRhythm],
+    ["Ctrl+U", m.repitch],
     ["1 2 3 4 5 6 7", m.degrees],
     ["⇧/⌥+1..7", m.accidentals],
     ["f / d / s / a / q", m.durations],
@@ -626,6 +627,8 @@ function drawHelpDialog(frame: Frame, state: AppState): void {
     ["K / L", m.scale],
     ["[ / ] / P", m.pattern],
     ["Ctrl+T", m.newPattern],
+    [m.selectScoreNoteKey, m.selectScoreNote],
+    [m.dragKey, m.dragNote],
     ["Ctrl+← / →", m.orderNavigation],
     ["O / ^M / ^R", m.openEditRiff],
     ["^S / ^E / ^C", m.saveExportQuit],

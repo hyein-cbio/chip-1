@@ -8,14 +8,24 @@ import {
   DRUM_LANES,
   type ChannelId,
   type ChipEngineId,
+  type Note,
   type Pattern,
   type Song,
 } from "../model/types.ts";
-import type { HitRegion } from "./theme.ts";
+import type { HitRegion, PianoCell } from "./theme.ts";
 
 export type DialogKind = "songs" | "scale" | "chip" | "mml" | "rename" | "help" | "unsaved" | "language";
-export type InputMode = "pen" | "rhythm" | "grid";
+export type InputMode = "pen" | "rhythm" | "repitch" | "grid";
 export type UnsavedAction = "quit" | "open";
+
+export interface NoteDrag {
+  pattern: Pattern;
+  channel: ChannelId;
+  note: Note;
+  source: PianoCell;
+  moved: boolean;
+  preview: Note | null;
+}
 
 export interface AppState {
   locale: Locale;
@@ -41,13 +51,16 @@ export interface AppState {
   pianoGridRows: number;
   needsRegisterCenter: boolean;
   defaultNoteLen: number;
+  noteDrag: NoteDrag | null;
+  scoreSelection: { pattern: Pattern; channel: ChannelId; note: Note } | null;
+  repitch: { pattern: Pattern; channel: ChannelId; notes: Note[]; index: number } | null;
 
   // Handwritten relative-interval pen & rhythm-pass state
   penOctave: number; // Base octave for first note / gutter 1..7 markers
   penRefMidi: number; // Reference pitch for relative intervals
   penRelation: PitchRelation; // Next-note relation: "auto" | "up" | "down" | "same"
-  phraseStartPattern: number; // Pattern where the current pitch pass started
-  rhythmNoteIndex: number; // Active global note index in Rhythm Mode
+  rhythmNoteIndex: number; // Active global event index in Rhythm Mode
+  rhythmRestAnchor: { index: number; step: number } | null; // Selection inside a rest spanning a barline
   lastWrittenStep: number | null;
   lastWrittenPitch: number | null;
 
@@ -74,6 +87,8 @@ export interface AppState {
   selectLocale?: (locale: Locale) => void;
   transposeKey?: (semitones: number) => void;
   toggleRhythmMode?: () => void;
+  selectScoreToken?: (step: number, isRest: boolean) => void;
+  stampRhythmKey?: (baseKey: string, dotted: boolean) => boolean;
   requestQuit?: () => void;
   openSongsDialog?: () => void;
   openSong?: (song: Song, filePath: string | null) => void;
