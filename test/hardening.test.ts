@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import crypto, { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import { pathToFileURL } from "node:url";
 import { createTestApp } from "tui";
 import { foldMidiToChipRange, getChipPitchRange } from "../src/audio/chips.ts";
@@ -15,7 +15,13 @@ import { buildQuantizedScore } from "../src/export/scoreModel.ts";
 import { buildWebScoreHtml } from "../src/export/webScore.ts";
 import { channelToMml, parseMmlToNotes } from "../src/model/notation.ts";
 import { createBlankSong, createOverworldQuest } from "../src/model/presets.ts";
-import { listSavedSongs, loadSongFromFile, saveSongToFile, slugifyTitle } from "../src/model/project.ts";
+import {
+  listSavedSongs,
+  loadSongFromFile,
+  saveSongToFile,
+  slugifyTitle,
+  writeFileAtomic,
+} from "../src/model/project.ts";
 import { flattenChannelNotes, RhythmOverflowError, stampRhythmOnEvent } from "../src/model/rhythmPass.ts";
 import { normalizeSong, SongFormatError } from "../src/model/songSchema.ts";
 import {
@@ -415,6 +421,132 @@ describe("Saving", () => {
       app.press("ctrl+o");
       assert.deepEqual(ctrl.state.savedSongFiles, [first]);
       ctrl.dispose();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Atomic writes", () => {
+  it("writes and replaces content without leaving a temporary file", () => {
+    const dir = tmpDir("chip1-atomic-");
+    try {
+      const target = path.join(dir, "song.chip.json");
+      writeFileAtomic(target, "one");
+      writeFileAtomic(target, "two");
+      assert.equal(fs.readFileSync(target, "utf8"), "two");
+      assert.deepEqual(fs.readdirSync(dir), ["song.chip.json"]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("creates unpredictable temporary files exclusively next to the target", () => {
+    const dir = tmpDir("chip1-atomic-");
+    const openSync = mock.method(fs, "openSync");
+    try {
+      const target = path.join(dir, "song.chip.json");
+      writeFileAtomic(target, "one");
+      writeFileAtomic(target, "two");
+      const tempCalls = openSync.mock.calls.filter((call) => {
+        const p = call.arguments[0];
+        return typeof p === "string" && p.endsWith(".tmp");
+      });
+      assert.equal(tempCalls.length, 2);
+      const tempNames = tempCalls.map((call) => {
+        const p = call.arguments[0] as string;
+        assert.equal(call.arguments[1], "wx");
+        assert.equal(path.dirname(p), dir);
+        assert.match(path.basename(p), /^song\.chip\.json\.\d+\.[0-9a-f]{16}\.tmp$/);
+        return p;
+      });
+      assert.notEqual(tempNames[0], tempNames[1]);
+    } finally {
+      mock.restoreAll();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves a pre-existing temporary entry untouched", () => {
+    const dir = tmpDir("chip1-atomic-");
+    try {
+      const target = path.join(dir, "song.chip.json");
+      fs.writeFileSync(target, "original");
+      const tmp = `${target}.${process.pid}.${"ab".repeat(8)}.tmp`;
+      fs.writeFileSync(tmp, "sentinel");
+      mock.method(crypto, "randomBytes", () => Buffer.alloc(8, 0xab));
+      try {
+        assert.throws(() => writeFileAtomic(target, "new"), { code: "EEXIST" });
+        assert.equal(fs.readFileSync(tmp, "utf8"), "sentinel");
+        assert.equal(fs.readFileSync(target, "utf8"), "original");
+      } finally {
+        mock.restoreAll();
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("cleans up its temporary file when rename fails", () => {
+    const dir = tmpDir("chip1-atomic-");
+    try {
+      const target = path.join(dir, "song.chip.json");
+      fs.writeFileSync(target, "original");
+      mock.method(fs, "renameSync", () => {
+        throw Object.assign(new Error("boom"), { code: "EIO" });
+      });
+      try {
+        assert.throws(() => writeFileAtomic(target, "new"), { code: "EIO" });
+        assert.equal(fs.readFileSync(target, "utf8"), "original");
+        assert.deepEqual(fs.readdirSync(dir), ["song.chip.json"]);
+      } finally {
+        mock.restoreAll();
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("cleans up and keeps the close error when closing fails", () => {
+    const dir = tmpDir("chip1-atomic-");
+    try {
+      const target = path.join(dir, "song.chip.json");
+      fs.writeFileSync(target, "original");
+      const realClose = fs.closeSync;
+      const closeMock = mock.method(fs, "closeSync", (fd: number) => {
+        realClose(fd);
+        throw Object.assign(new Error("close"), { code: "EIO" });
+      });
+      try {
+        assert.throws(() => writeFileAtomic(target, "new"), { code: "EIO" });
+        assert.equal(closeMock.mock.callCount(), 1);
+        assert.equal(fs.readFileSync(target, "utf8"), "original");
+        assert.deepEqual(fs.readdirSync(dir), ["song.chip.json"]);
+      } finally {
+        mock.restoreAll();
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("cleans up and keeps the write error when writing fails", () => {
+    const dir = tmpDir("chip1-atomic-");
+    try {
+      const target = path.join(dir, "song.chip.json");
+      fs.writeFileSync(target, "original");
+      mock.method(fs, "writeFileSync", () => {
+        throw Object.assign(new Error("full"), { code: "ENOSPC" });
+      });
+      const closeMock = mock.method(fs, "closeSync");
+      try {
+        assert.throws(() => writeFileAtomic(target, "new"), { code: "ENOSPC" });
+        assert.equal(closeMock.mock.callCount(), 1);
+        assert.equal(fs.readFileSync(target, "utf8"), "original");
+        assert.deepEqual(fs.readdirSync(dir), ["song.chip.json"]);
+      } finally {
+        mock.restoreAll();
+      }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

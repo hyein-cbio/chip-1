@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { MAX_SONG_FILE_BYTES, normalizeSong, SongFormatError } from "./songSchema.ts";
@@ -136,9 +137,18 @@ export function slugifyTitle(title: string): string {
 }
 
 export function writeFileAtomic(target: string, data: string | Uint8Array): void {
-  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+  const tmp = `${target}.${process.pid}.${crypto.randomBytes(8).toString("hex")}.tmp`;
+  const fd = fs.openSync(tmp, "wx");
   try {
-    fs.writeFileSync(tmp, data);
+    try {
+      fs.writeFileSync(fd, data);
+    } catch (err) {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+      throw err;
+    }
+    fs.closeSync(fd);
     fs.renameSync(tmp, target);
   } catch (err) {
     fs.rmSync(tmp, { force: true });
