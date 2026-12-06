@@ -138,18 +138,20 @@ export function slugifyTitle(title: string): string {
 
 export function writeFileAtomic(target: string, data: string | Uint8Array): void {
   const tmp = `${target}.${process.pid}.${crypto.randomBytes(8).toString("hex")}.tmp`;
-  let fd: number | undefined;
-  let created = false;
+  const fd = fs.openSync(tmp, "wx");
   try {
-    fd = fs.openSync(tmp, "wx");
-    created = true;
-    fs.writeFileSync(fd, data);
+    try {
+      fs.writeFileSync(fd, data);
+    } catch (err) {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+      throw err;
+    }
     fs.closeSync(fd);
-    fd = undefined;
     fs.renameSync(tmp, target);
   } catch (err) {
-    if (fd !== undefined) fs.closeSync(fd);
-    if (created) fs.rmSync(tmp, { force: true });
+    fs.rmSync(tmp, { force: true });
     throw err;
   }
 }

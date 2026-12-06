@@ -506,6 +506,51 @@ describe("Atomic writes", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("cleans up and keeps the close error when closing fails", () => {
+    const dir = tmpDir("chip1-atomic-");
+    try {
+      const target = path.join(dir, "song.chip.json");
+      fs.writeFileSync(target, "original");
+      const realClose = fs.closeSync;
+      const closeMock = mock.method(fs, "closeSync", (fd: number) => {
+        realClose(fd);
+        throw Object.assign(new Error("close"), { code: "EIO" });
+      });
+      try {
+        assert.throws(() => writeFileAtomic(target, "new"), { code: "EIO" });
+        assert.equal(closeMock.mock.callCount(), 1);
+        assert.equal(fs.readFileSync(target, "utf8"), "original");
+        assert.deepEqual(fs.readdirSync(dir), ["song.chip.json"]);
+      } finally {
+        mock.restoreAll();
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("cleans up and keeps the write error when writing fails", () => {
+    const dir = tmpDir("chip1-atomic-");
+    try {
+      const target = path.join(dir, "song.chip.json");
+      fs.writeFileSync(target, "original");
+      mock.method(fs, "writeFileSync", () => {
+        throw Object.assign(new Error("full"), { code: "ENOSPC" });
+      });
+      const closeMock = mock.method(fs, "closeSync");
+      try {
+        assert.throws(() => writeFileAtomic(target, "new"), { code: "ENOSPC" });
+        assert.equal(closeMock.mock.callCount(), 1);
+        assert.equal(fs.readFileSync(target, "utf8"), "original");
+        assert.deepEqual(fs.readdirSync(dir), ["song.chip.json"]);
+      } finally {
+        mock.restoreAll();
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("Saving the song a session was opened with", () => {
