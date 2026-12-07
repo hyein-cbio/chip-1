@@ -1,0 +1,88 @@
+# Disabled on purpose. There is no push or tag trigger and nothing can run.
+# To enable releases later, remove this stub and uncomment the template below.
+name: Desktop Release (disabled)
+on: workflow_call
+permissions: {}
+jobs:
+  disabled:
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    steps:
+      - run: 'true'
+
+# name: Desktop Release
+#
+# on:
+#   push:
+#     tags: ['v*']
+#
+# permissions:
+#   contents: read
+#
+# jobs:
+#   build:
+#     strategy:
+#       fail-fast: false
+#       matrix:
+#         include:
+#           - { runner: windows-2025,   target: windows-x64, arch: x64,   ext: exe }
+#           - { runner: macos-15,      target: macos-arm64, arch: arm64, ext: dmg }
+#           - { runner: macos-15-intel, target: macos-x64,  arch: x64,   ext: dmg }
+#           - { runner: ubuntu-24.04,   target: linux-x64,   arch: x64,   ext: deb }
+#     runs-on: ${{ matrix.runner }}
+#     defaults:
+#       run:
+#         shell: bash
+#     steps:
+#       - uses: actions/checkout@v7
+#         with:
+#           persist-credentials: false
+#       - uses: actions/setup-node@v7
+#         with:
+#           node-version: 24
+#           cache: npm
+#       - name: Check tag matches package version
+#         run: |
+#           version="$(node -p "require('./package.json').version")"
+#           test "$GITHUB_REF_NAME" = "v$version"
+#       - name: Install Linux packaging tools
+#         if: runner.os == 'Linux'
+#         run: |
+#           sudo apt-get update
+#           sudo apt-get install -y fakeroot dpkg
+#       - run: npm ci
+#       - run: npm run typecheck
+#       - run: npm test
+#       - run: npm run desktop:make -- --arch=${{ matrix.arch }}
+#       - name: Collect installer
+#         env:
+#           TARGET: ${{ matrix.target }}
+#           EXT: ${{ matrix.ext }}
+#         run: |
+#           src="$(find out/make -type f -name "*.$EXT" -print)"
+#           test -f "$src"
+#           mkdir -p installers
+#           cp "$src" "installers/CHIP-1-$TARGET.$EXT"
+#       - uses: actions/upload-artifact@v7
+#         with:
+#           name: installer-${{ matrix.target }}
+#           path: installers/
+#           if-no-files-found: error
+#
+#   release:
+#     needs: build
+#     runs-on: ubuntu-24.04
+#     permissions:
+#       contents: write
+#     steps:
+#       - uses: actions/download-artifact@v8
+#         with:
+#           pattern: installer-*
+#           path: release-assets
+#           merge-multiple: true
+#       - name: Create draft GitHub Release
+#         env:
+#           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+#         run: |
+#           gh release create "$GITHUB_REF_NAME" release-assets/* \
+#             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --draft
