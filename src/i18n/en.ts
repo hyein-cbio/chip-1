@@ -1,4 +1,7 @@
 export const en = {
+  desktop: {
+    stopped: "The CHIP-1 editor stopped unexpectedly. See the application logs for details.",
+  },
   cli: {
     help: `CHIP-1 — Handwritten Score Chiptune TUI DAW (vercel-labs/tui + tetorica-fm2612 WASM)
 

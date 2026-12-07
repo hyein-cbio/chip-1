@@ -5,3 +5,5 @@ exports/
 .DS_Store
 *.wav
 dist/
+/desktop-build/
+/out/

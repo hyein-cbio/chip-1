@@ -1,6 +1,9 @@
 import type { Messages } from "./en.ts";
 
 export const ko = {
+  desktop: {
+    stopped: "CHIP-1 편집기가 예기치 않게 종료되었습니다. 자세한 내용은 앱 로그를 확인하세요.",
+  },
   cli: {
     help: `CHIP-1 — 손으로 악보를 쓰는 칩튠 터미널 DAW (vercel-labs/tui + tetorica-fm2612 WASM)
 
