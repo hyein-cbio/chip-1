@@ -11,7 +11,7 @@ import {
   truncate,
   widthOf,
 } from "tui";
-import { AudioEngine } from "../audio/engine.ts";
+import { AudioEngine, type AudioBackendCandidate } from "../audio/engine.ts";
 import { ChipSynth } from "../audio/synth.ts";
 import { exportSongToWavWithChip } from "../audio/wav.ts";
 import { exportSongToWebScore } from "../export/webScore.ts";
@@ -98,6 +98,7 @@ export interface Chip1AppConfig {
   initialSong?: Song;
   initialSongPath?: string | null;
   headlessAudio?: boolean;
+  audioBackends?: readonly AudioBackendCandidate[];
   exportDir?: string;
   saveDir?: string;
   onQuit?: () => void;
@@ -108,6 +109,7 @@ export interface Chip1Controller {
   options: AppOptions;
   initChip: () => Promise<ChipEngineId>;
   startAudio: () => void;
+  requestQuit: () => void;
   dispose: () => void;
   isDirty: () => boolean;
   saveRecovery: () => string | null;
@@ -742,6 +744,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
 
   const audio = new AudioEngine(synth, {
     headless: config.headlessAudio ?? false,
+    backends: config.audioBackends,
     onTick: () => {
       if (frameRef && synth.isActiveSound()) {
         frameRef.redraw();
@@ -901,6 +904,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
 
   const requestQuit = (): void => {
     guardUnsaved("quit", () => state.onQuit?.());
+    frameRef?.redraw();
   };
 
   const openSong = (song: Song, filePath: string | null): void => {
@@ -2228,6 +2232,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       return id;
     },
     startAudio: () => audio.startStream(),
+    requestQuit,
     dispose: () => {
       audio.dispose();
       synth.dispose();

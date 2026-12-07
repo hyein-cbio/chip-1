@@ -686,6 +686,34 @@ describe("Saving the song a session was opened with", () => {
 });
 
 describe("Unsaved changes", () => {
+  it("uses the same quit confirmation for a window-close request", async () => {
+    let quits = 0;
+    const ctrl = createChip1App({
+      initialSong: createBlankSong(),
+      headlessAudio: true,
+      onQuit: () => quits++,
+    });
+    try {
+      await ctrl.initChip();
+      const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+      app.type("123");
+      ctrl.requestQuit();
+      app.settle();
+      assert.equal(ctrl.state.dialog, "unsaved");
+      assert.equal(quits, 0);
+      app.press("escape");
+      assert.equal(ctrl.state.dialog, null);
+      assert.equal(ctrl.isDirty(), true);
+      ctrl.requestQuit();
+      app.settle();
+      app.press("down");
+      app.press("enter");
+      assert.equal(quits, 1);
+    } finally {
+      ctrl.dispose();
+    }
+  });
+
   it("asks before quitting a modified song and never quits on a single grid-mode key", async () => {
     const dir = tmpDir("chip1-quit-");
     try {
