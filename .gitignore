@@ -1,6 +1,7 @@
 node_modules/
 native/chip1-audio
 exports/
+/songs/
 .DS_Store
 *.wav
 dist/
