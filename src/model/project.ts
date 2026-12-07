@@ -247,14 +247,26 @@ function isCurrentRevision(previous: SongFileRevision): boolean {
   }
 }
 
+function serializeSongForFile(song: Song): string {
+  const indented = JSON.stringify(song, null, 2);
+  if (Buffer.byteLength(indented, "utf8") <= MAX_SONG_FILE_BYTES) return indented;
+
+  const compact = JSON.stringify(song);
+  const bytes = Buffer.byteLength(compact, "utf8");
+  if (bytes > MAX_SONG_FILE_BYTES) {
+    throw new SongFormatError(`file too large: ${bytes} bytes (maximum ${MAX_SONG_FILE_BYTES})`);
+  }
+  return compact;
+}
+
 export function saveSongToFile(
   song: Song,
   dir = path.resolve("songs"),
   previous: SongFileRevision | null = null,
 ): SongFileRevision {
+  const data = serializeSongForFile(song);
   fs.mkdirSync(dir, { recursive: true });
   const slug = slugifyTitle(song.title);
-  const data = JSON.stringify(song, null, 2);
   // Check the original bytes immediately before replacing, not just the filename or title.
   if (previous && matchesSongFileName(previous.filePath, dir, slug) &&
       writeFileAtomic(previous.filePath, data, () => isCurrentRevision(previous))) {
@@ -264,8 +276,9 @@ export function saveSongToFile(
 }
 
 export function saveRecoveryCopy(song: Song, dir = path.resolve("songs")): string {
+  const data = serializeSongForFile(song);
   fs.mkdirSync(dir, { recursive: true });
-  return writeNewFile(dir, `${slugifyTitle(song.title)}-recovered`, SONG_EXT, JSON.stringify(song, null, 2));
+  return writeNewFile(dir, `${slugifyTitle(song.title)}-recovered`, SONG_EXT, data);
 }
 
 const NOT_REGULAR_FILE = "not a regular file";

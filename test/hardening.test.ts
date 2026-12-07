@@ -18,6 +18,7 @@ import { createBlankSong, createOverworldQuest } from "../src/model/presets.ts";
 import {
   listSavedSongs,
   loadSongFromFile,
+  saveRecoveryCopy,
   saveSongToFile,
   slugifyTitle,
   writeFileAtomic,
@@ -63,6 +64,34 @@ function emptySong(patterns = 2): Song {
     patterns: Array.from({ length: patterns }, (_, i) => createEmptyPattern(i)),
     order: Array.from({ length: patterns }, (_, i) => i),
   };
+}
+
+function denseSong(notesPerChannel: number, velocity = 0.88): Song {
+  const song = emptySong(MAX_PATTERNS);
+  for (const pattern of song.patterns) {
+    for (const channel of [0, 1, 2, 3] as const) {
+      pattern.notes[channel] = Array.from({ length: notesPerChannel }, (_, i) => ({
+        step: Math.floor(i / 8),
+        pitch: (channel === 3 ? 0 : 60) + i % 8,
+        length: 1,
+        velocity,
+      }));
+    }
+  }
+  return song;
+}
+
+function songAtFileSizeLimit(): Song {
+  const song = denseSong(128, 0.12345678901234566);
+  song.title = "경계";
+  song.bpm = 96;
+  // Shorten individual velocities by one byte without adding data that the loader strips.
+  const excessBytes = Buffer.byteLength(JSON.stringify(song), "utf8") - MAX_SONG_FILE_BYTES;
+  const notes = song.patterns.flatMap((pattern) => pattern.notes.flat());
+  assert.ok(excessBytes >= 0 && excessBytes <= notes.length);
+  for (const note of notes.slice(0, excessBytes)) note.velocity = 0.1234567890123456;
+  assert.equal(Buffer.byteLength(JSON.stringify(song), "utf8"), MAX_SONG_FILE_BYTES);
+  return song;
 }
 
 function peak(pcm: Int16Array, fromFrame: number, toFrame: number, channel?: 0 | 1): number {
@@ -480,6 +509,72 @@ describe("MML round trip", () => {
 });
 
 describe("Saving", () => {
+  it("round-trips a loaded song whose indented JSON exceeds the file size limit", (t) => {
+    const dir = tmpDir("chip1-save-large-roundtrip-");
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const original = denseSong(96);
+    const filePath = path.join(dir, "test.chip.json");
+    fs.writeFileSync(filePath, JSON.stringify(original));
+    const { song, revision } = loadSongFromFile(filePath, { withRevision: true });
+    assert.deepEqual(song, original);
+    assert.ok(Buffer.byteLength(JSON.stringify(song, null, 2), "utf8") > MAX_SONG_FILE_BYTES);
+
+    const saved = saveSongToFile(song, dir, revision);
+    assert.equal(saved.filePath, filePath);
+    assert.deepEqual(loadSongFromFile(saved.filePath, { withRevision: true }), { song, revision: saved });
+  });
+
+  it("reopens regular saves and recovery copies at the exact UTF-8 file size limit", (t) => {
+    const dir = tmpDir("chip1-save-size-boundary-");
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const song = songAtFileSizeLimit();
+    const { filePath } = saveSongToFile(song, dir);
+    const recoveryPath = saveRecoveryCopy(song, dir);
+    for (const savedPath of [filePath, recoveryPath]) {
+      assert.equal(fs.statSync(savedPath).size, MAX_SONG_FILE_BYTES);
+      assert.deepEqual(loadSongFromFile(savedPath), song);
+    }
+
+    const recoveryBytes = fs.readFileSync(recoveryPath);
+    song.bpm = 100;
+    assert.throws(() => saveRecoveryCopy(song, dir), { name: "SongFormatError", message: /file too large/ });
+    assert.deepEqual(fs.readdirSync(dir).sort(), [filePath, recoveryPath].map((file) => path.basename(file)).sort());
+    assert.deepEqual(fs.readFileSync(recoveryPath), recoveryBytes);
+  });
+
+  it("keeps the disk revision and dirty edits when Save & Quit exceeds the UTF-8 file size limit", async (t) => {
+    const dir = tmpDir("chip1-ui-save-size-limit-");
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const filePath = path.join(dir, "경계.chip.json");
+    const original = JSON.stringify(songAtFileSizeLimit());
+    fs.writeFileSync(filePath, original);
+    const { song, revision } = loadSongFromFile(filePath, { withRevision: true });
+    let quits = 0;
+    const ctrl = createChip1App({
+      initialSong: song, initialSongFile: revision, headlessAudio: true, saveDir: dir, onQuit: () => quits++,
+    });
+    t.after(() => ctrl.dispose());
+    await ctrl.initChip();
+    const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+    app.type(")"); // 96 -> 100 BPM adds one byte.
+    const edit = JSON.stringify(ctrl.state.song);
+    assert.equal(ctrl.state.song.bpm, 100);
+    assert.equal(Buffer.byteLength(edit, "utf8"), MAX_SONG_FILE_BYTES + 1);
+    assert.ok(edit.length <= MAX_SONG_FILE_BYTES);
+
+    app.press("ctrl+q");
+    assert.equal(ctrl.state.dialog, "unsaved");
+    app.press("enter");
+    assert.equal(quits, 0);
+    assert.equal(ctrl.state.statusKind, "warn");
+    assert.match(ctrl.state.statusText, /file too large/);
+    assert.equal(ctrl.isDirty(), true);
+    assert.equal(JSON.stringify(ctrl.state.song), edit);
+    assert.deepEqual(ctrl.state.songFile, revision);
+    assert.equal(fs.readFileSync(filePath, "utf8"), original);
+    assert.deepEqual(fs.readdirSync(dir), [path.basename(filePath)]);
+  });
+
   it("keeps non-Latin titles distinct and never overwrites a different song", () => {
     assert.equal(slugifyTitle("ボス戦"), "ボス戦");
     assert.equal(slugifyTitle("Привет мир"), "привет-мир");
