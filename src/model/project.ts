@@ -87,10 +87,9 @@ export function toggleNoteInPattern(
     return { added: false };
   }
 
-  const length = channelId === 3 ? 1 : Math.max(1, Math.min(defaultLength, pattern.steps - step));
+  let length = channelId === 3 ? 1 : Math.max(1, Math.min(defaultLength, pattern.steps - step));
 
-  // For monophonic melodic channels (0, 1, 2), remove overlapping notes at the exact same start step
-  // so it sounds authentically like a 1-voice-per-channel NES/GameBoy chip (and trim colliding tails).
+  // Melodic lanes are monophonic. Replace notes at the same step and trim either colliding tail.
   if (channelId !== 3) {
     for (let i = list.length - 1; i >= 0; i--) {
       const other = list[i];
@@ -99,7 +98,7 @@ export function toggleNoteInPattern(
       } else if (other.step < step && other.step + other.length > step) {
         other.length = step - other.step;
       } else if (other.step > step && other.step < step + length) {
-        // Trim new note length so it doesn't collide with next note
+        length = other.step - step;
       }
     }
   }
@@ -125,8 +124,9 @@ export function adjustNoteLength(
   if (channelId === 3) return null;
   const note = findNoteAt(pattern.notes[channelId], step, pitch);
   if (!note) return null;
-  const maxLen = pattern.steps - note.step;
-  note.length = Math.max(1, Math.min(maxLen, note.length + delta));
+  const nextStep = pattern.notes[channelId].reduce((next, other) =>
+    other.step > note.step ? Math.min(next, other.step) : next, pattern.steps);
+  note.length = Math.max(1, Math.min(nextStep - note.step, note.length + delta));
   return note;
 }
 
@@ -166,7 +166,11 @@ export function slugifyTitle(title: string): string {
   return WINDOWS_RESERVED.test(slug) ? `${slug}-song` : slug;
 }
 
-export function writeFileAtomic(target: string, data: string | Uint8Array): void {
+export function writeFileAtomic(
+  target: string,
+  data: string | Uint8Array,
+  shouldReplace?: () => boolean,
+): boolean {
   const tmp = `${target}.${process.pid}.${crypto.randomBytes(8).toString("hex")}.tmp`;
   const fd = fs.openSync(tmp, "wx");
   try {
@@ -179,7 +183,12 @@ export function writeFileAtomic(target: string, data: string | Uint8Array): void
       throw err;
     }
     fs.closeSync(fd);
+    if (shouldReplace && !shouldReplace()) {
+      fs.rmSync(tmp, { force: true });
+      return false;
+    }
     fs.renameSync(tmp, target);
+    return true;
   } catch (err) {
     fs.rmSync(tmp, { force: true });
     throw err;
@@ -199,7 +208,7 @@ export function reserveUniquePath(dir: string, base: string, ext: string): strin
   throw new Error(`No free file name for ${base}${ext} in ${dir}`);
 }
 
-function isOwnSongFile(filePath: string, dir: string, slug: string): boolean {
+function matchesSongFileName(filePath: string, dir: string, slug: string): boolean {
   if (path.resolve(path.dirname(filePath)) !== path.resolve(dir)) return false;
   const name = path.basename(filePath);
   if (!name.endsWith(SONG_EXT)) return false;
@@ -218,19 +227,40 @@ function writeNewFile(dir: string, base: string, ext: string, data: string): str
   return fullPath;
 }
 
+export interface SongFileRevision {
+  readonly filePath: string;
+  readonly digest: string;
+}
+
+function songFileRevision(filePath: string, bytes: string | Uint8Array): SongFileRevision {
+  return { filePath: path.resolve(filePath), digest: crypto.createHash("sha256").update(bytes).digest("hex") };
+}
+
+function isCurrentRevision(previous: SongFileRevision): boolean {
+  try {
+    // A symbolic link may be opened, but is not an entry we should replace on save.
+    if (!fs.lstatSync(previous.filePath).isFile()) return false;
+    const current = songFileRevision(previous.filePath, readSongFileBytes(previous.filePath));
+    return current.digest === previous.digest;
+  } catch {
+    return false;
+  }
+}
+
 export function saveSongToFile(
   song: Song,
   dir = path.resolve("songs"),
-  previousPath: string | null = null,
-): string {
+  previous: SongFileRevision | null = null,
+): SongFileRevision {
   fs.mkdirSync(dir, { recursive: true });
   const slug = slugifyTitle(song.title);
   const data = JSON.stringify(song, null, 2);
-  if (previousPath && isOwnSongFile(previousPath, dir, slug)) {
-    writeFileAtomic(previousPath, data);
-    return previousPath;
+  // Check the original bytes immediately before replacing, not just the filename or title.
+  if (previous && matchesSongFileName(previous.filePath, dir, slug) &&
+      writeFileAtomic(previous.filePath, data, () => isCurrentRevision(previous))) {
+    return songFileRevision(previous.filePath, data);
   }
-  return writeNewFile(dir, slug, SONG_EXT, data);
+  return songFileRevision(writeNewFile(dir, slug, SONG_EXT, data), data);
 }
 
 export function saveRecoveryCopy(song: Song, dir = path.resolve("songs")): string {
@@ -240,7 +270,7 @@ export function saveRecoveryCopy(song: Song, dir = path.resolve("songs")): strin
 
 const NOT_REGULAR_FILE = "not a regular file";
 
-function readSongFileText(filePath: string): string {
+function readSongFileBytes(filePath: string): Buffer {
   if (!fs.statSync(filePath).isFile()) throw new SongFormatError(NOT_REGULAR_FILE);
   const fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
   try {
@@ -257,15 +287,22 @@ function readSongFileText(filePath: string): string {
     if (total > MAX_SONG_FILE_BYTES) {
       throw new SongFormatError(`file too large: more than ${MAX_SONG_FILE_BYTES} bytes`);
     }
-    return buf.toString("utf8", 0, total);
+    return buf.subarray(0, total);
   } finally {
     fs.closeSync(fd);
   }
 }
 
-export function loadSongFromFile(filePath: string): Song {
+export function loadSongFromFile(filePath: string): Song;
+export function loadSongFromFile(filePath: string, options: { withRevision: true }): {
+  song: Song;
+  revision: SongFileRevision;
+};
+export function loadSongFromFile(filePath: string, options?: { withRevision: true }) {
   try {
-    return normalizeSong(JSON.parse(readSongFileText(filePath)));
+    const bytes = readSongFileBytes(filePath);
+    const song = normalizeSong(JSON.parse(bytes.toString("utf8")));
+    return options?.withRevision ? { song, revision: songFileRevision(filePath, bytes) } : song;
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     throw new SongFormatError(`Invalid CHIP-1 song file: ${filePath} (${reason})`);
@@ -273,10 +310,14 @@ export function loadSongFromFile(filePath: string): Song {
 }
 
 export function listSavedSongs(dir = path.resolve("songs")): string[] {
-  if (!fs.existsSync(dir)) return [];
-  return fs
-    .readdirSync(dir)
-    .filter((f) => f.endsWith(SONG_EXT))
-    .sort()
-    .map((f) => path.join(dir, f));
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.name.endsWith(SONG_EXT) && (entry.isFile() || entry.isSymbolicLink()))
+      .map((entry) => entry.name)
+      .sort()
+      .map((name) => path.join(dir, name));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw err;
+  }
 }

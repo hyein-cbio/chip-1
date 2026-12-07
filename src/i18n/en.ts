@@ -180,6 +180,8 @@ Options:
     penOctave: (octave: number, pitch: string) => `✎ Starting octave → Oct ${octave} (1 = ${pitch})`,
     saved: (filename: string) => `Saved ${filename}`,
     saveFailed: (detail: string) => `Save failed: ${detail}`,
+    exportInProgress: "An export is already in progress.",
+    songListFailed: (detail: string) => `Could not list saved songs: ${detail}`,
     loaded: (title: string) => `Loaded “${title}”. Press Space to play.`,
     audition: (channel: string, pitch: string, adjustment: string) => `Audition ${channel}: ${pitch}${adjustment}`,
     placed: (pitch: string, step: number, adjustment: string) => `Placed ${pitch} @ step ${step}${adjustment}`,

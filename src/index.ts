@@ -5,7 +5,7 @@ import { exportSongToWavWithChip } from "./audio/wav.ts";
 import { exportSongToWebScore } from "./export/webScore.ts";
 import { DEFAULT_LOCALE, getMessages, isLocale } from "./i18n/index.ts";
 import { SONG_PRESETS } from "./model/presets.ts";
-import { loadSongFromFile } from "./model/project.ts";
+import { loadSongFromFile, type SongFileRevision } from "./model/project.ts";
 import { stripUnsafeText } from "./model/songSchema.ts";
 import { type ChipEngineId, chipEngineInfo, isChipEngineId, type Song } from "./model/types.ts";
 import { createChip1App } from "./ui/app.ts";
@@ -83,8 +83,11 @@ async function main(): Promise<void> {
   }
 
   let initialSong: Song;
+  let initialSongFile: SongFileRevision | null = null;
   if (filePath) {
-    initialSong = loadSongFromFile(filePath);
+    const loaded = loadSongFromFile(filePath, { withRevision: true });
+    initialSong = loaded.song;
+    initialSongFile = loaded.revision;
   } else {
     const preset = SONG_PRESETS.find((p) => p.id === presetId) ?? SONG_PRESETS[0];
     initialSong = preset.create();
@@ -102,7 +105,7 @@ async function main(): Promise<void> {
     });
     const chipName = chipEngineInfo(initialSong.chip).name;
     console.log(
-      `Exported Web Score "${initialSong.title}" [${chipName}] -> ${res.filePath} (${res.bars} bars, ${Math.round(res.bytes / 1024)} KB${res.hasEmbeddedAudio ? ", embedded audio" : ""})`,
+      `Exported Web Score "${initialSong.title}" [${chipName}] -> ${stripUnsafeText(res.filePath)} (${res.bars} bars, ${Math.round(res.bytes / 1024)} KB${res.hasEmbeddedAudio ? ", embedded audio" : ""})`,
     );
     return;
   }
@@ -115,7 +118,7 @@ async function main(): Promise<void> {
     });
     const chipName = chipEngineInfo(initialSong.chip).name;
     console.log(
-      `Exported "${initialSong.title}" [${chipName}] -> ${res.filePath} (${res.durationSec.toFixed(2)}s, ${Math.round(res.bytes / 1024)} KB)`,
+      `Exported "${initialSong.title}" [${chipName}] -> ${stripUnsafeText(res.filePath)} (${res.durationSec.toFixed(2)}s, ${Math.round(res.bytes / 1024)} KB)`,
     );
     return;
   }
@@ -124,7 +127,7 @@ async function main(): Promise<void> {
   const controller = createChip1App({
     locale,
     initialSong,
-    initialSongPath: filePath,
+    initialSongFile,
     headlessAudio: headless,
     onQuit: () => stopApp?.(),
   });
@@ -141,7 +144,7 @@ async function main(): Promise<void> {
     try {
       const recovered = controller.saveRecovery();
       if (recovered) {
-        console.error(`CHIP-1: unsaved changes were kept in ${recovered}`);
+        console.error(`CHIP-1: unsaved changes were kept in ${stripUnsafeText(recovered)}`);
       }
     } catch (err) {
       console.error(stripUnsafeText(`CHIP-1: could not write a recovery copy: ${err instanceof Error ? err.message : String(err)}`));

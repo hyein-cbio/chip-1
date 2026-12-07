@@ -496,17 +496,66 @@ describe("Saving", () => {
       b.title = "Boss?";
       const pathA = saveSongToFile(a, dir);
       const pathB = saveSongToFile(b, dir);
-      assert.notEqual(pathA, pathB);
-      assert.equal(loadSongFromFile(pathA).title, "Boss!");
-      assert.equal(loadSongFromFile(pathB).title, "Boss?");
+      assert.notEqual(pathA.filePath, pathB.filePath);
+      assert.equal(loadSongFromFile(pathA.filePath).title, "Boss!");
+      assert.equal(loadSongFromFile(pathB.filePath).title, "Boss?");
 
       a.bpm = 180;
-      assert.equal(saveSongToFile(a, dir, pathA), pathA);
-      assert.equal(loadSongFromFile(pathA).bpm, 180);
+      assert.equal(saveSongToFile(a, dir, pathA).filePath, pathA.filePath);
+      assert.equal(loadSongFromFile(pathA.filePath).bpm, 180);
       assert.equal(listSavedSongs(dir).length, 2);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("preserves a newer revision when a second editor saves the same song", (t) => {
+    const dir = tmpDir("chip1-save-revision-");
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const { filePath } = saveSongToFile(emptySong(), dir);
+    const first = loadSongFromFile(filePath, { withRevision: true });
+    const second = loadSongFromFile(filePath, { withRevision: true });
+
+    first.song.bpm = 140;
+    assert.equal(saveSongToFile(first.song, dir, first.revision).filePath, filePath);
+    second.song.bpm = 100;
+    const copy = saveSongToFile(second.song, dir, second.revision);
+    assert.equal(path.basename(copy.filePath), "test-2.chip.json");
+    assert.equal(loadSongFromFile(filePath).bpm, 140);
+    assert.equal(loadSongFromFile(copy.filePath).bpm, 100);
+    assert.equal(listSavedSongs(dir).length, 2);
+    assert.equal(fs.readdirSync(dir).length, 2);
+  });
+
+  it("saves beside a song symlink without replacing the link or touching its target", { skip: process.platform === "win32" }, (t) => {
+    const dir = tmpDir("chip1-save-link-");
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const target = saveSongToFile(emptySong(), path.join(dir, "original")).filePath;
+    const link = path.join(dir, "test.chip.json");
+    fs.symlinkSync(target, link);
+    const { song, revision } = loadSongFromFile(link, { withRevision: true });
+    song.bpm = 140;
+    const copy = saveSongToFile(song, dir, revision);
+    assert.equal(path.basename(copy.filePath), "test-2.chip.json");
+    assert.equal(fs.readlinkSync(link), target);
+    assert.equal(loadSongFromFile(target).bpm, 120);
+  });
+
+  it("keeps presets usable when the saved songs directory cannot be listed", async (t) => {
+    const dir = tmpDir("chip1-save-list-");
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const saveDir = path.join(dir, "songs");
+    fs.writeFileSync(saveDir, "not a directory");
+    const ctrl = createChip1App({ initialSong: emptySong(), headlessAudio: true, saveDir });
+    t.after(() => ctrl.dispose());
+    await ctrl.initChip();
+    const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+    app.press("ctrl+o");
+    assert.equal(ctrl.state.dialog, "songs");
+    assert.match(ctrl.state.statusText, /^Could not list saved songs:/);
+    app.press("enter");
+    assert.equal(ctrl.state.dialog, null);
+    assert.notEqual(ctrl.state.song.title, "Test");
   });
 
   it("re-saves to the file it saved before and lists songs from saveDir", async () => {
@@ -517,11 +566,11 @@ describe("Saving", () => {
       const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
       app.type("1");
       app.press("ctrl+s");
-      const first = ctrl.state.songPath;
+      const first = ctrl.state.songFile?.filePath;
       assert.ok(first && fs.existsSync(first));
       app.type("2");
       app.press("ctrl+s");
-      assert.equal(ctrl.state.songPath, first);
+      assert.equal(ctrl.state.songFile?.filePath, first);
       assert.equal(ctrl.isDirty(), false);
       app.press("ctrl+o");
       assert.deepEqual(ctrl.state.savedSongFiles, [first]);
@@ -529,6 +578,28 @@ describe("Saving", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("Editor export", () => {
+  it("runs one export at a time and uses the title from the start of the render", async (t) => {
+    const dir = tmpDir("chip1-export-guard-");
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const ctrl = createChip1App({ initialSong: emptySong(), headlessAudio: true, exportDir: dir });
+    t.after(() => ctrl.dispose());
+    await ctrl.initChip();
+    const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+    app.press("ctrl+e");
+    app.press("ctrl+f");
+    assert.equal(ctrl.state.statusText, "An export is already in progress.");
+    ctrl.state.song.title = "Renamed";
+    assert.ok(await waitFor(() => ctrl.state.statusText.startsWith("Exported test.wav")));
+    assert.deepEqual(fs.readdirSync(dir), ["test.wav"]);
+
+    app.press("ctrl+f");
+    ctrl.state.song.title = "Later";
+    assert.ok(await waitFor(() => ctrl.state.statusText.startsWith("Web Score saved: renamed.score.html")));
+    assert.deepEqual(fs.readdirSync(dir).sort(), ["renamed.score.html", "test.wav"]);
   });
 });
 
@@ -659,15 +730,46 @@ describe("Atomic writes", () => {
 });
 
 describe("Saving the song a session was opened with", () => {
+  it("does not carry undo or redo history into a different song with the same title", async (t) => {
+    const dir = tmpDir("chip1-switch-history-");
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const first = emptySong();
+    const next = emptySong();
+    next.bpm = 156;
+    const firstFile = saveSongToFile(first, dir);
+    const nextFile = saveSongToFile(next, dir);
+    const ctrl = createChip1App({ initialSong: first, initialSongFile: firstFile, headlessAudio: true, saveDir: dir });
+    t.after(() => ctrl.dispose());
+    await ctrl.initChip();
+    const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+    app.type("13");
+    app.press("ctrl+z");
+    app.press("ctrl+s");
+    assert.ok(ctrl.state.undo.canUndo && ctrl.state.undo.canRedo);
+
+    app.press("ctrl+o");
+    app.press("end");
+    // The unsuffixed name sorts after the one with a hyphen; move to the other saved song.
+    app.press("up");
+    app.press("enter");
+    assert.equal(ctrl.state.songFile?.filePath, nextFile.filePath);
+    assert.equal(ctrl.state.undo.canUndo, false);
+    assert.equal(ctrl.state.undo.canRedo, false);
+    app.press("ctrl+z");
+    app.press("ctrl+s");
+    assert.equal(loadSongFromFile(nextFile.filePath).bpm, 156);
+  });
+
   it("writes back to the file the song was loaded from", async () => {
     const dir = tmpDir("chip1-reopen-");
     try {
       const song = emptySong();
       song.title = "Reopened";
-      const file = saveSongToFile(song, dir);
+      const { filePath: file } = saveSongToFile(song, dir);
+      const loaded = loadSongFromFile(file, { withRevision: true });
       const ctrl = createChip1App({
-        initialSong: loadSongFromFile(file),
-        initialSongPath: file,
+        initialSong: loaded.song,
+        initialSongFile: loaded.revision,
         headlessAudio: true,
         saveDir: dir,
       });
@@ -675,7 +777,7 @@ describe("Saving the song a session was opened with", () => {
       const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
       app.type("135");
       app.press("ctrl+s");
-      assert.equal(ctrl.state.songPath, file);
+      assert.equal(ctrl.state.songFile?.filePath, file);
       assert.deepEqual(listSavedSongs(dir), [file]);
       assert.equal(loadSongFromFile(file).patterns[0].notes[0].length, 3);
       ctrl.dispose();
@@ -820,7 +922,7 @@ describe("Pattern capacity", () => {
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const note = { step: 0, pitch: 69, length: 4, velocity: 0.9 };
     song.patterns[127].notes[0].push(note);
-    const loaded = loadSongFromFile(saveSongToFile(song, dir));
+    const loaded = loadSongFromFile(saveSongToFile(song, dir).filePath);
     assert.deepEqual(loaded, song);
     const score = buildQuantizedScore(loaded);
     assert.equal(score.totalBars, 128);

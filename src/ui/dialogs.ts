@@ -6,7 +6,7 @@ import { SONG_PRESETS } from "../model/presets.ts";
 import { loadSongFromFile } from "../model/project.ts";
 import { MAX_TITLE_LENGTH, sanitizeText, stripUnsafeText } from "../model/songSchema.ts";
 import { keyScaleLabel, NOTE_NAMES, SCALES } from "../model/theory.ts";
-import { CHIP_ENGINES, type ChipEngineId, type ScaleId, type Song } from "../model/types.ts";
+import { CHIP_ENGINES, type ChipEngineId, type ScaleId } from "../model/types.ts";
 import { deletePattern, resetPattern } from "./arranger.ts";
 import { focusChannelRegister, getActivePattern, setStatus, type AppState } from "./state.ts";
 import { COLORS } from "./theme.ts";
@@ -449,18 +449,13 @@ function drawSongsDialog(frame: Frame, state: AppState): void {
             onValueChange: (val) => {
               state.dialog = null;
               try {
-                let nextSong: Song | null = null;
-                let filePath: string | null = null;
                 if (val.startsWith("preset:")) {
                   const id = val.slice("preset:".length);
                   const preset = SONG_PRESETS.find((p) => p.id === id);
-                  if (preset) nextSong = preset.create();
+                  if (preset) state.openSong?.(preset.create(), null);
                 } else if (val.startsWith("file:")) {
-                  filePath = val.slice("file:".length);
-                  nextSong = loadSongFromFile(filePath);
-                }
-                if (nextSong) {
-                  state.openSong?.(nextSong, filePath);
+                  const { song, revision } = loadSongFromFile(val.slice("file:".length), { withRevision: true });
+                  state.openSong?.(song, revision);
                 }
               } catch (err) {
                 setStatus(

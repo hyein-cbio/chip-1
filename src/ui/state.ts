@@ -2,7 +2,8 @@ import type { AudioEngine } from "../audio/engine.ts";
 import type { ChipSynth, PlayMode } from "../audio/synth.ts";
 import type { Locale, Messages } from "../i18n/index.ts";
 import type { PitchRelation } from "../model/notation.ts";
-import { UndoStack } from "../model/project.ts";
+import { type SongFileRevision, UndoStack } from "../model/project.ts";
+import { stripUnsafeText } from "../model/songSchema.ts";
 import { getVisiblePitches, SCALE_MAP } from "../model/theory.ts";
 import {
   DRUM_LANES,
@@ -71,7 +72,7 @@ export interface AppState {
   savedSongFiles: string[];
 
   saveDir?: string;
-  songPath: string | null;
+  songFile: SongFileRevision | null;
   savedSnapshot: string;
   pendingAction: { kind: UnsavedAction; run: () => void } | null;
   pendingPatternEdit: { index: number; mode: "choose" | "reset" | "delete" } | null;
@@ -92,7 +93,7 @@ export interface AppState {
   stampRhythmKey?: (baseKey: string, dotted: boolean) => boolean;
   requestQuit?: () => void;
   openSongsDialog?: () => void;
-  openSong?: (song: Song, filePath: string | null) => void;
+  openSong?: (song: Song, revision: SongFileRevision | null) => void;
   saveSong?: () => string | null;
 }
 
@@ -221,7 +222,7 @@ export function setStatus(
   message: string,
   kind: "info" | "ok" | "warn" = "info",
 ): void {
-  state.statusText = message;
+  state.statusText = stripUnsafeText(message);
   state.statusKind = kind;
   state.statusVersion++;
 }

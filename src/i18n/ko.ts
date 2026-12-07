@@ -177,6 +177,8 @@ export const ko = {
     penOctave: (octave, pitch) => `✎ 기준 옥타브 → Oct ${octave} (1 = ${pitch})`,
     saved: (filename) => `저장 완료: ${filename}`,
     saveFailed: (detail) => `저장하지 못했습니다: ${detail}`,
+    exportInProgress: "이미 내보내기가 진행 중입니다.",
+    songListFailed: (detail) => `저장된 곡 목록을 읽지 못했습니다: ${detail}`,
     loaded: (title) => `“${title}” 곡을 열었습니다. Space로 재생하세요.`,
     audition: (channel, pitch, adjustment) => `${channel} 미리 듣기: ${pitch}${adjustment}`,
     placed: (pitch, step, adjustment) => `${step}번 스텝에 ${pitch} 입력${adjustment}`,

@@ -143,10 +143,10 @@ export function encodeWav(pcm: Int16Array, sampleRate = SAMPLE_RATE, channels = 
   return Buffer.concat([header, body]);
 }
 
-function writeWavFile(song: Song, pcm: Int16Array, options: ExportWavOptions) {
+function writeWavFile(title: string, pcm: Int16Array, options: ExportWavOptions) {
   const wav = encodeWav(pcm, SAMPLE_RATE, 2);
   const outDir = options.dir ?? path.resolve("exports");
-  const filePath = options.outputPath ?? path.join(outDir, `${slugifyTitle(song.title)}.wav`);
+  const filePath = options.outputPath ?? path.join(outDir, `${slugifyTitle(title)}.wav`);
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const replaced = fs.existsSync(filePath);
   writeFileAtomic(filePath, wav);
@@ -164,14 +164,15 @@ export function exportSongToWav(song: Song, options: ExportWavOptions = {}) {
     patternIndex: options.patternIndex,
     loops: options.loops ?? 1,
   });
-  return writeWavFile(song, pcm, options);
+  return writeWavFile(song.title, pcm, options);
 }
 
 export async function exportSongToWavWithChip(song: Song, options: ExportWavOptions = {}) {
+  const { title } = song;
   const pcm = await renderSongToPcmWithChip(song, {
     mode: options.mode ?? "song",
     patternIndex: options.patternIndex,
     loops: options.loops ?? 1,
   });
-  return writeWavFile(song, pcm, options);
+  return writeWavFile(title, pcm, options);
 }

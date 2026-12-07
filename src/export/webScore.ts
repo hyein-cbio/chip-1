@@ -1134,7 +1134,7 @@ export async function exportSongToWebScore(
     defaultAnnotations: options.defaultAnnotations ?? "degree",
   });
 
-  const slug = slugifyTitle(song.title);
+  const slug = slugifyTitle(score.title);
   const outDir = options.dir ?? path.resolve(process.cwd(), "exports");
   const filePath = options.outputPath
     ? path.resolve(options.outputPath)

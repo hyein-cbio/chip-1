@@ -59,6 +59,16 @@ describe("Terminal output sanitization", () => {
     assert.doesNotMatch(result.stderr, unsafeOutput);
   });
 
+  it("sanitizes filenames in successful CLI export messages", { skip: process.platform === "win32" }, (t) => {
+    const home = testHome(t);
+    const file = path.join(home, `score${String.fromCharCode(7)}.html`);
+    const result = cli(home, "--export-score", file, "--no-audio");
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(fs.existsSync(file));
+    assert.match(result.stdout, /score\.html/);
+    assert.doesNotMatch(result.stdout, unsafeOutput);
+  });
+
   it("sanitizes song load errors shown in the TUI status", async (t) => {
     const dir = testHome(t);
     fs.writeFileSync(path.join(dir, "broken.chip.json"), `${String.fromCharCode(1, 7)} not json`);

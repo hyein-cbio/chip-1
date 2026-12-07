@@ -125,7 +125,10 @@ function normalizePattern(raw: unknown, index: number): Pattern {
 
 export function normalizeSong(raw: unknown): Song {
   if (!isRecord(raw)) throw new SongFormatError("expected a JSON object");
-  if (raw.version !== 1) throw new SongFormatError(`unsupported version ${JSON.stringify(raw.version)}`);
+  if (raw.version !== 1) {
+    const version = finiteNumber(raw.version);
+    throw new SongFormatError(version === null ? "unsupported version (expected 1)" : `unsupported version ${version}`);
+  }
   if (!Array.isArray(raw.patterns) || raw.patterns.length === 0) {
     throw new SongFormatError("missing patterns");
   }

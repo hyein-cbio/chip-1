@@ -183,6 +183,15 @@ describe("Project Editing, Generator, Undo & Save/Load", () => {
     assert.equal(redone.patterns[0].notes[0].length, 1);
   });
 
+  it("does not insert or extend a melodic note over the next note", () => {
+    const pattern = createBlankSong().patterns[0];
+    toggleNoteInPattern(pattern, 0, 5, 76, 2);
+    assert.equal(toggleNoteInPattern(pattern, 0, 1, 72, 8).note?.length, 4);
+    assert.equal(adjustNoteLength(pattern, 0, 1, 72, -2)?.length, 2);
+    assert.equal(adjustNoteLength(pattern, 0, 1, 72, 8)?.length, 4);
+    assert.deepEqual(pattern.notes[0].map(({ step, length }) => [step, length]), [[1, 4], [5, 2]]);
+  });
+
   it("generates in-key riffs for all 4 channels", () => {
     const song = createBlankSong();
     for (const ch of [0, 1, 2, 3] as const) {
@@ -203,7 +212,7 @@ describe("Project Editing, Generator, Undo & Save/Load", () => {
     try {
       const song = createC64CyberRun();
       const saved = saveSongToFile(song, tmpDir);
-      const loaded = loadSongFromFile(saved);
+      const loaded = loadSongFromFile(saved.filePath);
       assert.equal(loaded.title, "C64 Cyber Run");
       assert.equal(loaded.chip, "sid");
     } finally {

@@ -35,6 +35,7 @@ import {
   listSavedSongs,
   saveRecoveryCopy,
   saveSongToFile,
+  type SongFileRevision,
   toggleNoteInPattern,
   UndoStack,
 } from "../model/project.ts";
@@ -96,7 +97,7 @@ import { CHIP1_THEME, COLORS, hitTest, hitTestScroll } from "./theme.ts";
 export interface Chip1AppConfig {
   locale?: Locale;
   initialSong?: Song;
-  initialSongPath?: string | null;
+  initialSongFile?: SongFileRevision | null;
   headlessAudio?: boolean;
   audioBackends?: readonly AudioBackendCandidate[];
   exportDir?: string;
@@ -792,7 +793,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     mmlOriginal: "",
     savedSongFiles: [],
     saveDir: config.saveDir,
-    songPath: config.initialSongPath ?? null,
+    songFile: config.initialSongFile ?? null,
     savedSnapshot: JSON.stringify(initialSong),
     pendingAction: null,
     pendingPatternEdit: null,
@@ -878,11 +879,11 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
   const saveCurrentSong = (): string | null => {
     const status = state.messages.status;
     try {
-      const saved = saveSongToFile(state.song, config.saveDir, state.songPath);
-      state.songPath = saved;
+      const saved = saveSongToFile(state.song, config.saveDir, state.songFile);
+      state.songFile = saved;
       state.savedSnapshot = JSON.stringify(state.song);
-      setStatus(state, status.saved(path.basename(saved)), "ok");
-      return saved;
+      setStatus(state, status.saved(path.basename(saved.filePath)), "ok");
+      return saved.filePath;
     } catch (err) {
       setStatus(
         state,
@@ -907,11 +908,12 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     frameRef?.redraw();
   };
 
-  const openSong = (song: Song, filePath: string | null): void => {
+  const openSong = (song: Song, revision: SongFileRevision | null): void => {
     guardUnsaved("open", () => {
-      state.undo.push(state.song);
+      // History belongs to the document, not to the next file opened in the editor.
+      state.undo.clear();
       state.song = song;
-      state.songPath = filePath;
+      state.songFile = revision;
       state.savedSnapshot = JSON.stringify(song);
       state.activePattern = 0;
       state.orderPageAnchor = null;
@@ -929,7 +931,12 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
   };
 
   const openSongsDialog = (): void => {
-    state.savedSongFiles = listSavedSongs(config.saveDir);
+    try {
+      state.savedSongFiles = listSavedSongs(config.saveDir);
+    } catch (err) {
+      state.savedSongFiles = [];
+      setStatus(state, state.messages.status.songListFailed(err instanceof Error ? err.message : String(err)), "warn");
+    }
     state.dialog = "songs";
   };
 
@@ -944,7 +951,23 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     state.dialog = "mml";
   };
 
+  let exportInProgress = false;
+  const beginExport = (): boolean => {
+    // A full arrangement can allocate large PCM and HTML buffers. Do not queue more exports.
+    if (exportInProgress) {
+      setStatus(state, state.messages.status.exportInProgress, "warn");
+      return false;
+    }
+    exportInProgress = true;
+    return true;
+  };
+  const finishExport = (): void => {
+    exportInProgress = false;
+    frameRef?.redraw();
+  };
+
   const triggerExportWav = (): void => {
+    if (!beginExport()) return;
     const chipInfo = chipEngineInfo(state.song.chip);
     setStatus(state, `Rendering WAV via ${chipInfo.shortName}...`, "info");
     void exportSongToWavWithChip(state.song, {
@@ -958,7 +981,6 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
           `Exported ${path.basename(res.filePath)}${res.replaced ? " (replaced previous export)" : ""} via ${chipInfo.shortName} (${res.durationSec.toFixed(1)}s, ${Math.round(res.bytes / 1024)}KB)`,
           "ok",
         );
-        frameRef?.redraw();
       })
       .catch((err) => {
         setStatus(
@@ -966,11 +988,12 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
           `WAV export failed: ${err instanceof Error ? err.message : String(err)}`,
           "warn",
         );
-        frameRef?.redraw();
-      });
+      })
+      .finally(finishExport);
   };
 
   const triggerExportWebScore = (): void => {
+    if (!beginExport()) return;
     setStatus(state, "Exporting VexFlow Web Score (.html)...", "info");
     void exportSongToWebScore(state.song, {
       dir: config.exportDir,
@@ -982,7 +1005,6 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
           `Web Score saved: ${path.basename(res.filePath)}${res.replaced ? " (replaced previous export)" : ""} (${res.bars} bars, ${Math.round(res.bytes / 1024)}KB)`,
           "ok",
         );
-        frameRef?.redraw();
       })
       .catch((err) => {
         setStatus(
@@ -990,8 +1012,8 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
           `Score export failed: ${err instanceof Error ? err.message : String(err)}`,
           "warn",
         );
-        frameRef?.redraw();
-      });
+      })
+      .finally(finishExport);
   };
 
   const transposeKey = (semitones: number): void => {
