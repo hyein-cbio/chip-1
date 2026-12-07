@@ -125,6 +125,19 @@ Click `[EN]` or `[KO]` next to **CHIP-1** (or press **F5**), then choose **Engli
 
 The language affects CLI help and the TUI's composition controls, shortcut guide, and unsaved-changes prompt. Some other panels still use English. Song files and exported Web Scores are unchanged.
 
+## Desktop App (Local Build)
+
+The Electron app runs the same editor in an xterm.js window. It uses WebGL2 for rendering and falls back to the DOM renderer if WebGL2 is unavailable or the graphics context is lost. It does not launch a shell. On macOS, install the Xcode Command Line Tools on the **build machine** to compile the bundled CoreAudio helper.
+
+```bash
+npm ci
+npm run desktop:dev       # open a development window
+npm run desktop:package   # use the host platform and architecture
+open out/CHIP-1-darwin-arm64/CHIP-1.app  # example on Apple Silicon
+```
+
+The packaged app does not require a separate Node.js installation. It saves songs and exports in `CHIP-1` under your Documents folder. macOS packages include the CoreAudio helper; the desktop audio paths on Windows and Linux still rely on external players. The local build is not signed for public distribution or notarized. The GitHub desktop release workflow is disabled.
+
 ## Tests
 
 ```bash

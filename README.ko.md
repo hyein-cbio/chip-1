@@ -125,6 +125,19 @@ CLI로 내보낼 때는 터미널 편집기를 열지 않고 곡 전체를 재�
 
 CLI 도움말, 터미널 작곡 화면, 단축키 안내, 저장 확인창에 적용됩니다. 다른 일부 화면은 아직 영어로 표시합니다. 곡 파일과 내보낸 웹 악보는 바뀌지 않습니다.
 
+## 데스크톱 앱 (로컬 빌드)
+
+Electron 앱은 기존 편집기를 xterm.js 창에 띄웁니다. 화면은 WebGL2로 그리며, WebGL2를 쓸 수 없거나 그래픽 컨텍스트가 끊기면 DOM 렌더러로 전환합니다. 별도의 셸은 실행하지 않습니다. macOS에서는 CoreAudio 재생 도구를 함께 빌드할 수 있도록 **빌드하는 컴퓨터에** Xcode Command Line Tools를 설치하세요.
+
+```bash
+npm ci
+npm run desktop:dev       # 개발용 창 열기
+npm run desktop:package   # 현재 OS와 아키텍처에 맞춰 빌드
+open out/CHIP-1-darwin-arm64/CHIP-1.app  # Apple Silicon 예시
+```
+
+패키징한 앱에는 Node.js를 따로 설치할 필요가 없습니다. 곡과 내보낸 파일은 문서 폴더의 `CHIP-1` 아래에 저장합니다. macOS 패키지에는 CoreAudio 재생 도구가 포함되며, Windows와 Linux의 데스크톱 앱은 아직 외부 재생 도구가 필요합니다. 로컬 빌드에는 공개 배포용 서명과 공증이 적용되지 않습니다. GitHub 데스크톱 릴리스 워크플로는 비활성 상태입니다.
+
 ## 테스트
 
 ```bash
