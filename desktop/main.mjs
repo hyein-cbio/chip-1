@@ -12,7 +12,7 @@ const assets = new Map([
   ["/renderer.css", "text/css; charset=utf-8"],
 ]);
 const csp = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-  "img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'";
+  "img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 function installProtocol() {
   protocol.handle("chip1", async (request) => {
@@ -95,6 +95,7 @@ function openEditor() {
         contents.send("terminal:output", message.bytes);
       }
     });
+    editor.on("error", (type, location) => console.error("CHIP-1 editor:", type, location));
     editor.once("exit", (code) => finish(code !== 0));
   }
 
@@ -126,7 +127,12 @@ function openEditor() {
     ipcMain.off("terminal:input", input);
   });
   contents.setWindowOpenHandler(() => ({ action: "deny" }));
-  contents.on("will-navigate", (event) => event.preventDefault());
+  contents.on("will-frame-navigate", (event) => event.preventDefault());
+  contents.on("will-attach-webview", (event) => event.preventDefault());
+  contents.on("preload-error", (_event, _preloadPath, error) => {
+    console.error(error);
+    finish(true);
+  });
   contents.on("render-process-gone", () => {
     rendererGone = true;
     if (spawned) editor.postMessage({ type: "host-lost" });
