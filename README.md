@@ -80,7 +80,7 @@ To try generating accompaniment on a blank song, run `npm start -- --preset blan
 
 - **Open or rename a song:** `Ctrl+O` (or `[SONGS]`) lists presets, including Blank Canvas, and saved songs in `songs/`. `Ctrl+N` edits the song title.
 - **Unsaved changes are never dropped silently**: quitting (or opening another song) with unsaved edits asks to *Save*, *Discard* or *Cancel*. Pressing `Ctrl+C` again inside that prompt force-quits, but writes a `songs/<title>-recovered.chip.json` copy first.
-- **`Ctrl+S`** saves to `songs/<title>.chip.json` (Unicode titles are kept). Saving re-uses the file the song was opened from; it never overwrites a *different* song — a free name like `<title>-2.chip.json` is picked instead. Writes are atomic. WAV / Web Score exports replace the previous export of the same title and say so in the status bar.
+- **`Ctrl+S`** saves to `songs/<title>.chip.json` (Unicode titles are kept). Saving re-uses the original file if its name matches the song title and its contents haven’t changed since you opened or last saved it. If the file changed on disk or the name belongs to a different song, CHIP-1 saves to a free name like `<title>-2.chip.json` instead. Writes are atomic. WAV / Web Score exports replace the previous export of the same title and say so in the status bar.
 - **Song files are treated as untrusted input**: `.chip.json` files are validated and clamped on load (unknown chips/scales, out-of-range notes, oversized files and control / bidi characters are rejected or stripped).
 - **Up to 128 bars:** Each pattern is one four-beat bar; at 120 BPM, a three-minute song takes 90 `ORDER` slots. Pitch mode stops at the end of `P128`, and Rhythm mode refuses edits that would push notes past it. If `ORDER` is full, editing still works, but extra patterns will not be added to song playback until you free slots. Song files over the limits are rejected rather than trimmed. Older CHIP-1 versions may truncate arrangements saved with the higher limits.
 - **MML editor** (`Ctrl+M`) opens the current pattern’s selected channel as text. For a melodic channel, try `o5 l8 c d e g` (octave 5, eighth notes); `r` is a rest and `&` ties lengths (for example, `c4&c16`). On CH4, enter space-separated drum steps: `k+h . h . s+h . h . k+h . h . s+h . o .` uses `+` to stack hits and `.` for a rest. `Enter` applies changes to the selected channel only; confirming unchanged text leaves the bar untouched.
@@ -134,6 +134,7 @@ npm ci
 npm run desktop:dev       # open a development window
 npm run desktop:package   # use the host platform and architecture
 open out/CHIP-1-darwin-arm64/CHIP-1.app  # example on Apple Silicon
+npm run desktop:make      # create an installer for the host, e.g. a DMG on macOS
 ```
 
 The packaged app does not require a separate Node.js installation. It saves songs and exports in `CHIP-1` under your Documents folder. macOS packages include the CoreAudio helper; the desktop audio paths on Windows and Linux still rely on external players. The local build is not signed for public distribution or notarized. The GitHub desktop release workflow is disabled.
