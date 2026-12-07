@@ -11,6 +11,7 @@ import {
   getChannelRows,
   scrollPianoRoll,
   setStatus,
+  syncCursorRowToPitch,
   type AppState,
 } from "./state.ts";
 import { COLORS, type HitRegion } from "./theme.ts";
@@ -69,7 +70,7 @@ export function handlePianoNoteDrag(
   drag.note.pitch = pitch;
   pattern.notes[channel].sort((a, b) => a.step - b.step || a.pitch - b.pitch);
   state.cursorStep = step;
-  state.cursorRow = cell.row;
+  syncCursorRowToPitch(state, pitch);
   state.lastWrittenStep = null;
   state.lastWrittenPitch = null;
   state.penCapacityAt = null;
@@ -414,7 +415,7 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
       const stepIdx = s;
       state.hitRegions.push({
         rect: { x: sx, y, columns: cellW, rows: 1 },
-        pianoCell: { step: stepIdx, pitch, row: rowIdx },
+        pianoCell: { step: stepIdx, pitch },
         onClick: (_mx, _my, button) => {
           state.cursorStep = stepIdx;
           state.cursorRow = rowIdx;
@@ -430,6 +431,7 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
                 pitch,
                 state.defaultNoteLen,
               );
+              syncCursorRowToPitch(state, pitch);
               setStatus(state, "Note erased", "info");
             }
             return;
@@ -442,6 +444,7 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
             pitch,
             state.defaultNoteLen,
           );
+          syncCursorRowToPitch(state, pitch);
           if (res.added) {
             state.lastWrittenStep = stepIdx;
             state.lastWrittenPitch = pitch;

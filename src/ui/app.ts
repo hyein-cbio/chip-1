@@ -1598,6 +1598,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
           pitch,
           state.defaultNoteLen,
         );
+        syncCursorRowToPitch(state, pitch);
         if (res.added) {
           state.lastWrittenStep = state.cursorStep;
           state.lastWrittenPitch = pitch;
@@ -1641,6 +1642,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
             pitch,
             state.defaultNoteLen,
           );
+          syncCursorRowToPitch(state, pitch);
           setStatus(state, "Note erased", "info");
         }
       }
@@ -2051,6 +2053,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
           pitch,
           state.defaultNoteLen,
         );
+        syncCursorRowToPitch(state, pitch);
         if (res.added) {
           state.synth.triggerPreview(state.activeChannel, pitch, state.defaultNoteLen);
         }

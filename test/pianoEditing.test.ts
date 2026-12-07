@@ -5,6 +5,7 @@ import { createBlankSong } from "../src/model/presets.ts";
 import { findNoteAt } from "../src/model/project.ts";
 import { createEmptyPattern } from "../src/model/types.ts";
 import { createChip1App, type Chip1Controller } from "../src/ui/app.ts";
+import { getChannelRows } from "../src/ui/state.ts";
 import { COLORS } from "../src/ui/theme.ts";
 
 function pianoCellAt(ctrl: Chip1Controller, step: number, pitch: number): { x: number; y: number } {
@@ -18,6 +19,44 @@ function mouseReport(code: number, { x, y }: { x: number; y: number }, end = "M"
 }
 
 describe("Piano roll editing and pattern management", () => {
+  it("reveals only accidentals used in the selected part with a seven-note scale locked", (t) => {
+    const song = createBlankSong();
+    song.patterns[1].notes[0].push({ step: 0, pitch: 73, length: 2, velocity: 0.7 });
+    const ctrl = createChip1App({ initialSong: song, headlessAudio: true });
+    t.after(() => ctrl.dispose());
+    const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+    const rows = () => getChannelRows(ctrl.state);
+    assert.equal(rows().includes(75), false);
+    app.type("1£3"); // C5, lowered third (Eb5), E5
+    assert.equal(ctrl.state.scaleLock, true);
+    assert.equal(findNoteAt(song.patterns[0].notes[0], 2, 75)?.pitch, 75);
+    assert.equal(rows().includes(75), true);
+    assert.equal(rows().includes(87), false); // The same accidental in an unused octave stays hidden.
+    assert.equal(rows().includes(73), false); // An accidental from P2 stays hidden here.
+    const accidental = pianoCellAt(ctrl, 2, 75);
+    assert.equal(app.cell(accidental.x, accidental.y).text, "█");
+    app.click(accidental.x, accidental.y);
+    assert.equal(rows().includes(75), false);
+    app.press("ctrl+z");
+    assert.equal(rows().includes(75), true);
+    app.press("ctrl+l");
+    assert.equal(rows().includes(73), true);
+  });
+
+  it("keeps locked pentatonic rows strict", (t) => {
+    const song = createBlankSong();
+    song.rootNote = 2;
+    song.scale = "pentMaj";
+    const ctrl = createChip1App({ initialSong: song, headlessAudio: true });
+    t.after(() => ctrl.dispose());
+    const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+    app.type("17"); // D5, then C#5 (outside D major pentatonic).
+    assert.equal(findNoteAt(song.patterns[0].notes[0], 2, 73)?.pitch, 73);
+    assert.equal(getChannelRows(ctrl.state).includes(73), false);
+    app.press("ctrl+l");
+    assert.equal(getChannelRows(ctrl.state).includes(73), true);
+  });
+
   it("deletes a pattern slot, renumbers later patterns and removes every ORDER reference", (t) => {
     const song = createBlankSong();
     song.patterns[4].notes[0].push({ step: 0, pitch: 72, length: 2, velocity: 0.7 });

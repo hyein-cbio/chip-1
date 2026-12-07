@@ -40,7 +40,6 @@ export const CHIP1_THEME: Theme = {
 export interface PianoCell {
   step: number;
   pitch: number;
-  row: number;
 }
 
 export interface HitRegion {

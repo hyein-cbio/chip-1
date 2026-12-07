@@ -3,7 +3,7 @@ import type { ChipSynth, PlayMode } from "../audio/synth.ts";
 import type { Locale, Messages } from "../i18n/index.ts";
 import type { PitchRelation } from "../model/notation.ts";
 import { UndoStack } from "../model/project.ts";
-import { getVisiblePitches } from "../model/theory.ts";
+import { getVisiblePitches, SCALE_MAP } from "../model/theory.ts";
 import {
   DRUM_LANES,
   type ChannelId,
@@ -111,7 +111,16 @@ export function getChannelRows(state: AppState): number[] {
   }
   // Full musical range: CH1/CH2 C1..C9 (57+ rows in Major), CH3 Bass A0..C8 (52+ rows)
   const [minMidi, maxMidi] = state.activeChannel === 2 ? [21, 108] : [24, 120];
-  return getVisiblePitches(state.song.rootNote, state.song.scale, state.scaleLock, minMidi, maxMidi);
+  const { rootNote, scale } = state.song;
+  const rows = getVisiblePitches(rootNote, scale, state.scaleLock, minMidi, maxMidi);
+  if (!state.scaleLock || SCALE_MAP[scale].intervals.length !== 7) return rows;
+
+  // Reveal written accidentals in diatonic scales without opening unused pitch rows.
+  const pitches = new Set(rows);
+  for (const { pitch } of getActivePattern(state).notes[state.activeChannel]) {
+    if (pitch >= minMidi && pitch <= maxMidi) pitches.add(pitch);
+  }
+  return pitches.size === rows.length ? rows : [...pitches].sort((a, b) => b - a);
 }
 
 /**
