@@ -131,8 +131,8 @@ describe("Music Theory, Notation & MML", () => {
     assert.equal(drums.filter((d) => d.step === 4).length, 2); // Snare + HiHat stacked
 
     const tokens = buildScoreTokens(notes, 0, 16, 0, "major");
-    assert.ok(tokens.some((t) => t.text.includes("3")));
-    assert.ok(tokens.some((t) => t.text.includes("↗")));
+    assert.ok(tokens.some((t) => t.pitchLabel.includes("3")));
+    assert.ok(tokens.some((t) => t.pitchLabel.includes("↗")));
   });
 
   it("starts Blank Canvas in C major", () => {

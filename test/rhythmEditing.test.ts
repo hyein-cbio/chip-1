@@ -4,6 +4,38 @@ import { createTestApp } from "tui";
 import { createBlankSong } from "../src/model/presets.ts";
 import { flattenChannelEvents, flattenChannelNotes } from "../src/model/rhythmPass.ts";
 import { createChip1App } from "../src/ui/app.ts";
+import { findScoreNote } from "./scoreRibbon.ts";
+
+it("aligns note lengths, rests, accidentals, and octave arrows in the two-line score", (t) => {
+  const song = createBlankSong();
+  song.patterns[0].notes[0] = [
+    { step: 0, pitch: 72, length: 2, velocity: 0.8 },
+    { step: 4, pitch: 75, length: 3, velocity: 0.8 },
+    { step: 8, pitch: 84, length: 4, velocity: 0.8 },
+  ];
+  const ctrl = createChip1App({ initialSong: song, headlessAudio: true });
+  t.after(() => ctrl.dispose());
+  const app = createTestApp({ ...ctrl.options, columns: 120, rows: 28 });
+  const first = findScoreNote(app, "♪", "1");
+  const rest = findScoreNote(app, "♪", "0");
+  const duration = app.find("♪.");
+  const accidental = app.find("2♯");
+  const octave = app.find("↗1");
+  const palette = app.find("q:♬¼");
+  assert.ok(duration && accidental && octave && palette);
+  assert.deepEqual(accidental, { x: duration.x, y: duration.y + 1 });
+  assert.equal(rest.y, first.y);
+  assert.equal(octave.y, first.y);
+  assert.equal(palette.y, first.y + 1);
+
+  app.click(duration.x, duration.y);
+  assert.equal(ctrl.state.cursorStep, 4);
+  assert.equal(app.cell(duration.x + 1, duration.y).bg, song.channels[0].color);
+  assert.equal(app.cell(accidental.x + 1, accidental.y).bg, song.channels[0].color);
+  const melodicGridRows = ctrl.state.pianoGridRows;
+  app.press("f4");
+  assert.equal(ctrl.state.pianoGridRows, melodicGridRows + 1); // No extra pitch row on drums.
+});
 
 it("starts rhythm editing at a clicked score note and can retarget it without leaving rhythm mode", (t) => {
   const song = createBlankSong();
@@ -12,9 +44,8 @@ it("starts rhythm editing at a clicked score note and can retarget it without le
   const app = createTestApp({ ...ctrl.options, columns: 120, rows: 28 });
   app.type("12345");
   const before = structuredClone(song);
-  const third = app.find("♪3");
-  assert.ok(third);
-  app.click(third.x, third.y);
+  const third = findScoreNote(app, "♪", "3");
+  app.click(third.x, third.y - 1); // Clicking the duration row selects the same note.
   assert.deepEqual(song, before);
   assert.equal(ctrl.state.cursorStep, 4);
   app.type("b");
@@ -24,8 +55,7 @@ it("starts rhythm editing at a clicked score note and can retarget it without le
   const positions = () => flattenChannelNotes(song, 0).map(({ globalStep, length }) => [globalStep, length]);
   assert.deepEqual(positions(), [[0, 2], [2, 2], [4, 1], [5, 2], [7, 2]]);
 
-  const second = app.find("♪2");
-  assert.ok(second);
+  const second = findScoreNote(app, "♪", "2");
   app.click(second.x, second.y);
   assert.equal(ctrl.state.rhythmNoteIndex, 1);
   app.type("s");
@@ -43,8 +73,7 @@ it("uses the clicked note in a later pattern rather than starting in P1", (t) =>
   app.type("1234512345");
   assert.equal(ctrl.state.activePattern, 1);
   const before = structuredClone(song.patterns[0]);
-  const last = app.find("♪5");
-  assert.ok(last);
+  const last = findScoreNote(app, "♪", "5");
   app.click(last.x, last.y);
   app.type("b");
   assert.equal(ctrl.state.rhythmNoteIndex, 9);

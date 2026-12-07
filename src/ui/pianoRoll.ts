@@ -5,7 +5,7 @@ import { canMoveNote, findNoteAt, toggleNoteInPattern } from "../model/project.t
 import { findGlobalEventIndex } from "../model/rhythmPass.ts";
 import { isPitchInScale, isRootPitch, midiToName } from "../model/theory.ts";
 import { CHIP_ENGINE_MAP, DRUM_LANES, type ChannelId } from "../model/types.ts";
-import { drawScoreRibbon } from "./scoreRibbon.ts";
+import { drawScoreRibbon, scoreRibbonRows } from "./scoreRibbon.ts";
 import {
   getActivePattern,
   getChannelRows,
@@ -111,7 +111,8 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
   });
 
   const allRows = getChannelRows(state);
-  const estGridRows = Math.max(1, rect.rows - 5);
+  const ribbonRows = scoreRibbonRows(state.activeChannel);
+  const estGridRows = Math.max(1, rect.rows - ribbonRows - 3); // box border + beat ruler
   state.pianoGridRows = estGridRows;
   if (allRows.length > 0) {
     state.cursorRow = Math.max(0, Math.min(allRows.length - 1, state.cursorRow));
@@ -149,24 +150,23 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
     titleStyle: frame.styles.style({ fg: ch.color, bg: COLORS.bgDeep, bold: true }),
   });
 
-  if (inner.rows < 5 || inner.columns < 20) return;
+  if (inner.rows < ribbonRows + 3 || inner.columns < 20) return;
 
-  // Rows 0..1: Live Sheet-Music Score Ribbon & Pen Duration Palette
   drawScoreRibbon(
     frame,
-    { x: inner.x, y: inner.y, columns: inner.columns, rows: 2 },
+    { x: inner.x, y: inner.y, columns: inner.columns, rows: ribbonRows },
     state,
   );
 
-  // Row 2: Step Ruler (1 · · · 2 · · · 3 · · · 4 · · ·)
-  const gridRows = Math.max(1, inner.rows - 3);
+  // Step ruler and grid start immediately below the score ribbon.
+  const gridRows = inner.rows - ribbonRows - 1;
   state.pianoGridRows = gridRows;
   const hasScrollbar = allRows.length > gridRows;
   const gutterW = state.activeChannel === 3 ? 13 : 8;
   const gridX = inner.x + gutterW;
   const availW = Math.max(steps, inner.columns - gutterW - (hasScrollbar ? 2 : 1));
   const cellW = Math.max(2, Math.min(5, Math.floor(availW / steps)));
-  const rulerY = inner.y + 2;
+  const rulerY = inner.y + ribbonRows;
 
   text(
     frame,
@@ -213,8 +213,7 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
     text(frame, sx, rulerY, label.slice(0, cellW), style);
   }
 
-  // Rows 3..N: Piano Roll / Drum Grid
-  const gridY = inner.y + 3;
+  const gridY = rulerY + 1;
 
   if (allRows.length === 0) return;
   state.cursorRow = Math.max(0, Math.min(allRows.length - 1, state.cursorRow));

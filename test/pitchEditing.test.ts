@@ -4,6 +4,7 @@ import { createTestApp } from "tui";
 import { createBlankSong } from "../src/model/presets.ts";
 import { createChip1App } from "../src/ui/app.ts";
 import { COLORS } from "../src/ui/theme.ts";
+import { findScoreNote } from "./scoreRibbon.ts";
 
 it("toggles Pitch Only with the localized score-ribbon button", (t) => {
   const song = createBlankSong();
@@ -92,8 +93,7 @@ it("can start at a selected score note and use accidentals and direction keys", 
   const ctrl = createChip1App({ initialSong: song, headlessAudio: true });
   t.after(() => ctrl.dispose());
   const app = createTestApp({ ...ctrl.options, columns: 120, rows: 28 });
-  const second = app.find("♪3");
-  assert.ok(second);
+  const second = findScoreNote(app, "♪", "3");
   app.click(second.x, second.y);
   app.press("ctrl+u");
   assert.equal(ctrl.state.cursorStep, 4);

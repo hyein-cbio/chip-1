@@ -294,7 +294,8 @@ export function resolveLetterPitch(
 export interface ScoreToken {
   step: number;
   length: number;
-  text: string;
+  durationLabel: string;
+  pitchLabel: string;
   isRest: boolean;
   beatBoundary: boolean;
 }
@@ -317,12 +318,12 @@ export function buildScoreTokens(
       const hits = notes.filter((n) => n.step === s);
       const beatBoundary = s > 0 && s % 4 === 0;
       if (hits.length === 0) {
-        tokens.push({ step: s, length: 1, text: "·", isRest: true, beatBoundary });
+        tokens.push({ step: s, length: 1, durationLabel: "", pitchLabel: "·", isRest: true, beatBoundary });
       } else {
         const codes = hits
           .map((h) => String((DRUM_LANES[h.pitch]?.id ?? 0) + 1))
           .join("+");
-        tokens.push({ step: s, length: 1, text: codes, isRest: false, beatBoundary });
+        tokens.push({ step: s, length: 1, durationLabel: "", pitchLabel: codes, isRest: false, beatBoundary });
       }
     }
     return tokens;
@@ -351,7 +352,8 @@ export function buildScoreTokens(
       tokens.push({
         step: s,
         length: len,
-        text: `${arrow}${durationSymbol(len)}${formatRelativeDegree(degree, accidental)}`,
+        durationLabel: durationSymbol(len),
+        pitchLabel: `${arrow}${formatRelativeDegree(degree, accidental)}`,
         isRest: false,
         beatBoundary,
       });
@@ -366,7 +368,8 @@ export function buildScoreTokens(
       tokens.push({
         step: s,
         length: restLen,
-        text: `${durationSymbol(restLen)}0`,
+        durationLabel: durationSymbol(restLen),
+        pitchLabel: "0",
         isRest: true,
         beatBoundary,
       });
