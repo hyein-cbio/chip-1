@@ -4,6 +4,7 @@
 - Use Node.js 24+. `npm start` (or `npm run dev`) runs `src/index.ts` directly with Node's TypeScript stripping; no `dist/` build is needed.
 - `npm test` — Node's test runner executes `test/*.test.ts`: `chip1.test.ts` (features), `hardening.test.ts` (security and data-loss regressions), and `i18n.test.ts` (CLI/TUI localization).
 - `npm run typecheck` — checks `src/` and `test/` with `tsconfig.json` without emitting files. Keep it error-free.
+- `npm run format -- <files>` — Prettier with `.prettierrc.json` (140 columns). The repository has not been reformatted as a whole, so format new files fully and keep edits to existing files within 140 columns instead of reformatting them.
 
 ## Build and packaging
 - `npm run build` uses `tsconfig.build.json` to transpile only `src/` from TypeScript to JavaScript in `dist/`. The installed `chip-1` command runs `dist/index.js`.

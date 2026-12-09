@@ -1,5 +1,22 @@
 import path from "node:path";
-import { center, Dialog, type Frame, Input, inset, type Key, Listbox, matchesShortcut, paint, ScrollArea, split, text, Tree, truncate, widthOf, wrap } from "tui";
+import {
+  center,
+  Dialog,
+  type Frame,
+  Input,
+  inset,
+  type Key,
+  Listbox,
+  matchesShortcut,
+  paint,
+  ScrollArea,
+  split,
+  text,
+  Tree,
+  truncate,
+  widthOf,
+  wrap,
+} from "tui";
 import { isLocale } from "../i18n/index.ts";
 import { labelNote, labelTriplet } from "../mcp/review.ts";
 import { parseMmlToNotes } from "../model/notation.ts";
@@ -73,7 +90,8 @@ function drawMcpReviewDialog(frame: Frame, state: AppState): void {
     }
     for (const lane of selected.lanes) {
       for (const change of lane.triplets) details.push(`${lane.track}: ${labelTriplet(change.before)} → ${labelTriplet(change.after)}`);
-      for (const change of lane.notes) details.push(`${lane.track}: ${labelNote(lane.track, change.before)} → ${labelNote(lane.track, change.after)}`);
+      for (const change of lane.notes)
+        details.push(`${lane.track}: ${labelNote(lane.track, change.before)} → ${labelNote(lane.track, change.after)}`);
     }
   }
   details.push(...review.warnings.map(line => `⚠ ${line}`));
@@ -103,16 +121,30 @@ function drawMcpReviewDialog(frame: Frame, state: AppState): void {
         onValueChange: (choice) => review.finish(choice === "apply"),
       }, lb => Listbox.Content(lb, buttons));
       if (selector.rows > 0) {
-        Listbox.Root(frame, {
-          id: "mcp-review-bars", value: "",
-          items: bars.map(bar => ({ value: String(bar.bar),
-            label: `${review.expandedBar === bar.bar ? "▾" : "▸"} ${m.barSummary(bar.bar, bar.noteCount)}${bar.tripletCount ? ` · ${state.messages.status.tripletName} ×${bar.tripletCount}` : ""}` })),
-          onValueChange: (value) => { review.expandedBar = review.expandedBar === Number(value) ? null : Number(value); },
-        }, lb => Listbox.Content(lb, selector));
+        Listbox.Root(
+          frame,
+          {
+            id: "mcp-review-bars",
+            value: "",
+            items: bars.map((bar) => {
+              const triplets = bar.tripletCount ? ` · ${state.messages.status.tripletName} ×${bar.tripletCount}` : "";
+              return {
+                value: String(bar.bar),
+                label: `${review.expandedBar === bar.bar ? "▾" : "▸"} ${m.barSummary(bar.bar, bar.noteCount)}${triplets}`,
+              };
+            }),
+            onValueChange: (value) => {
+              review.expandedBar = review.expandedBar === Number(value) ? null : Number(value);
+            },
+          },
+          (lb) => Listbox.Content(lb, selector),
+        );
       }
       if (body.rows > 0 && details.length) {
         const lines = details.flatMap(line => wrap(line, body.columns, aw));
-        ScrollArea.Root(frame, { id: `mcp-review-detail-${review.expandedBar ?? "order"}`, lines }, scroll => ScrollArea.Viewport(scroll, body));
+        ScrollArea.Root(frame, { id: `mcp-review-detail-${review.expandedBar ?? "order"}`, lines }, (scroll) =>
+          ScrollArea.Viewport(scroll, body),
+        );
       }
       text(frame, footer.x, footer.y, truncate(m.hint, footer.columns, "…", aw), { fg: COLORS.textMuted }, footer);
     });

@@ -23,7 +23,7 @@ export async function nativeAudioHelper(cacheDir = defaultHelperCacheDir()): Pro
   const source = await fs.readFile(NATIVE_SRC).catch(() => null);
   if (!source) return null;
   const binary = path.join(cacheDir, `chip1-audio-${createHash("sha256").update(source).digest("hex").slice(0, 16)}`);
-  if (await fs.access(binary, fs.constants.X_OK).then(() => true, () => false)) return binary;
+  if ((await fs.stat(binary).catch(() => null))?.isFile()) return binary;
   const tmp = `${binary}.${process.pid}.tmp`;
   try {
     await fs.mkdir(cacheDir, { recursive: true, mode: 0o700 });

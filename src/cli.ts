@@ -93,7 +93,11 @@ export async function runEditorCli(args: string[]): Promise<void> {
       embedAudio: !values["no-audio"],
       defaultTheme: values.theme === "neon" ? "neon" : "paper",
     });
-    console.log(stripUnsafeText(m.exportedScore(initialSong.title, chipName, res.filePath, res.bars, Math.round(res.bytes / 1024), res.hasEmbeddedAudio)));
+    console.log(
+      stripUnsafeText(
+        m.exportedScore(initialSong.title, chipName, res.filePath, res.bars, Math.round(res.bytes / 1024), res.hasEmbeddedAudio),
+      ),
+    );
   }
   if (exportWavPath !== undefined) {
     const res = await exportSongToWavWithChip(initialSong, { mode: "song", outputPath: exportWavPath });
@@ -111,7 +115,9 @@ export async function runEditorCli(args: string[]): Promise<void> {
   });
   const code = await runEditorSession(controller, {
     mcpSession: values["mcp-session"],
-    started: (started) => { app = started; },
+    started: (started) => {
+      app = started;
+    },
   });
   if (code !== 0 && code !== 130) {
     process.exitCode = code;

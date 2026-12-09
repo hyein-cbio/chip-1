@@ -70,7 +70,16 @@ import {
   type Song,
   STEPS_PER_PATTERN,
 } from "../model/types.ts";
-import { changeTempo, selectChannel, selectPattern, toggleChannelMix, toggleGhostNotes, togglePlayback, togglePlayMode, toggleScaleLock } from "./actions.ts";
+import {
+  changeTempo,
+  selectChannel,
+  selectPattern,
+  toggleChannelMix,
+  toggleGhostNotes,
+  togglePlayback,
+  togglePlayMode,
+  toggleScaleLock,
+} from "./actions.ts";
 import { addPattern, appendOrderPattern, drawArranger, duplicatePreviousPattern, jumpToOrderSlot, removeOrderSlot } from "./arranger.ts";
 import { drawPointerButton, drawPointerSwitch } from "./controls.ts";
 import { drawActiveDialog } from "./dialogs.ts";

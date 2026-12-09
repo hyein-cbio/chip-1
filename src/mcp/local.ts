@@ -26,11 +26,13 @@ function requirePrivateDirectory(directory: string, uid: number, create: boolean
   let stat;
   try { stat = lstatSync(directory); }
   catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") fail("SESSION_NOT_CONNECTED", "Start CHIP-1 with --mcp-session and the same session name.");
+    if ((err as NodeJS.ErrnoException).code === "ENOENT")
+      fail("SESSION_NOT_CONNECTED", "Start CHIP-1 with --mcp-session and the same session name.");
     throw err;
   }
   // Never chmod/follow a pre-existing path. The socket is reachable only through this owner-only directory.
-  if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o777) !== 0o700) fail("UNSAFE_SOCKET_DIRECTORY", "The CHIP-1 socket directory is not private to this user.");
+  if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o777) !== 0o700)
+    fail("UNSAFE_SOCKET_DIRECTORY", "The CHIP-1 socket directory is not private to this user.");
 }
 
 function shortRuntimeDirectory(directory: string, uid: number, create: boolean): string {
@@ -54,7 +56,13 @@ function shortRuntimeDirectory(directory: string, uid: number, create: boolean):
   const lock = path.join(directory, "short-runtime.lock");
   try { mkdirSync(lock, { mode: 0o700 }); }
   catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "EEXIST") fail("EDITOR_BUSY", `The MCP runtime pointer is being set up. If no editor is setting it up, remove only the staged link ${path.join(lock, "pointer")} if present, then remove the lock directory ${lock}. Leave any published runtime directory in place.`);
+    if ((err as NodeJS.ErrnoException).code === "EEXIST")
+      fail(
+        "EDITOR_BUSY",
+        `The MCP runtime pointer is being set up. If no editor is setting it up, remove only the staged link ` +
+          `${path.join(lock, "pointer")} if present, then remove the lock directory ${lock}. ` +
+          "Leave any published runtime directory in place.",
+      );
     throw err;
   }
   try {
@@ -79,7 +87,8 @@ function shortRuntimeDirectory(directory: string, uid: number, create: boolean):
 
 export function endpoint(name: string, create: boolean): string {
   if (!validSessionName(name)) fail("INVALID_SESSION", "Choose 1–32 letters, digits, underscores or hyphens for the session name.");
-  if (process.platform === "win32" || !process.getuid) fail("UNSUPPORTED_PLATFORM", "The private MCP editor socket is currently supported on macOS and Linux.");
+  if (process.platform === "win32" || !process.getuid)
+    fail("UNSUPPORTED_PLATFORM", "The private MCP editor socket is currently supported on macOS and Linux.");
   const uid = process.getuid();
   // Use the OS account home: the editor and stdio client may get different HOME or TMPDIR values.
   const directory = path.join(userInfo().homedir, ".chip1-mcp");
@@ -129,7 +138,13 @@ export async function callEditor(session: string, name: string, input: unknown, 
     signal.addEventListener("abort", cancel, { once: true });
     socket.setTimeout(TIMEOUT, () => socket.destroy(new EditError("SESSION_TIMEOUT", "Editor session timed out.")));
     socket.once("connect", () => socket.write(payload));
-    socket.on("error", err => reject(err instanceof EditError ? err : new EditError("SESSION_NOT_CONNECTED", "Check that CHIP-1 is running with the same --mcp-session name.")));
+    socket.on("error", (err) =>
+      reject(
+        err instanceof EditError
+          ? err
+          : new EditError("SESSION_NOT_CONNECTED", "Check that CHIP-1 is running with the same --mcp-session name."),
+      ),
+    );
     socket.once("close", () => {
       signal.removeEventListener("abort", cancel);
       reject(new EditError("SESSION_CLOSED", "The editor closed the request without a response."));

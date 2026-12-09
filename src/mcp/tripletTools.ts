@@ -57,9 +57,15 @@ export function editTriplet(draft: ScoreDraft, op: TripletOperation, revision: n
         else {
           const prior = next.slots[i];
           const pitch = op.set.pitchMidi ?? (prior.type === "note" ? prior.pitch : undefined);
-          if (pitch === undefined) fail("INVALID_TRIPLET", `Bar ${bar}, slot ${slot}: pitchMidi is required when changing a rest to a note.`);
+          if (pitch === undefined)
+            fail("INVALID_TRIPLET", `Bar ${bar}, slot ${slot}: pitchMidi is required when changing a rest to a note.`);
           if (op.breakTies && op.set.tie) fail("INVALID_TRIPLET", `Bar ${bar}, slot ${slot}: cannot add a tie while breaking ties.`);
-          changeTripletSlot(next, i, { type: "note", pitch, velocity: op.set.velocity ?? (prior.type === "note" ? prior.velocity : 0.88) }, op.breakTies);
+          changeTripletSlot(
+            next,
+            i,
+            { type: "note", pitch, velocity: op.set.velocity ?? (prior.type === "note" ? prior.velocity : 0.88) },
+            op.breakTies,
+          );
           if (op.set.tie !== undefined && !op.breakTies) {
             const edited = next.slots[i];
             if (edited.type === "note") {
@@ -70,7 +76,13 @@ export function editTriplet(draft: ScoreDraft, op: TripletOperation, revision: n
         }
       }
       validateTriplet(next, pattern.steps, `Bar ${bar}, ${melodicTracks[channel]}, step ${next.step + 1}`);
-      if (JSON.stringify(next) !== JSON.stringify(original)) draft.writeGroups(bar, channel, groups.map(group => group === original ? next : group), op.repeat);
+      if (JSON.stringify(next) !== JSON.stringify(original))
+        draft.writeGroups(
+          bar,
+          channel,
+          groups.map((group) => (group === original ? next : group)),
+          op.repeat,
+        );
     }
     return bar;
   } catch (err) {

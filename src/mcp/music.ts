@@ -1,8 +1,26 @@
 import { foldMidiToChipRange, getChipPitchRange } from "../audio/chipDriver.ts";
 import { MAX_NOTE_LENGTH, MAX_NOTES_PER_CHANNEL } from "../model/songSchema.ts";
 import { mod, NOTE_NAMES, SCALE_MAP } from "../model/theory.ts";
-import { patternHasEvents, setTriplets, spansOverlap, TripletError, tripletRuns, tripletsIn, validateTripletOverlaps } from "../model/triplets.ts";
-import { createEmptyPattern, MAX_ORDER_LENGTH, MAX_PATTERNS, STEPS_PER_PATTERN, type ChannelId, type Note, type Pattern, type Song, type TripletGroup } from "../model/types.ts";
+import {
+  patternHasEvents,
+  setTriplets,
+  spansOverlap,
+  TripletError,
+  tripletRuns,
+  tripletsIn,
+  validateTripletOverlaps,
+} from "../model/triplets.ts";
+import {
+  createEmptyPattern,
+  MAX_ORDER_LENGTH,
+  MAX_PATTERNS,
+  STEPS_PER_PATTERN,
+  type ChannelId,
+  type Note,
+  type Pattern,
+  type Song,
+  type TripletGroup,
+} from "../model/types.ts";
 import { trackId, tracks } from "./scoreAddress.ts";
 import { fail, MAX_PREVIEW_BARS, type EditNoteOperation, type ToolInput } from "./tools.ts";
 
@@ -66,7 +84,8 @@ export class ScoreDraft {
   }
 
   baseGroup(bar: number, channel: ChannelId, index: number): TripletGroup {
-    if (!tripletsIn(patternAt(this.base, bar), channel)[index]) fail("TRIPLET_NOT_FOUND", "The groupRef does not select a triplet in this revision.");
+    if (!tripletsIn(patternAt(this.base, bar), channel)[index])
+      fail("TRIPLET_NOT_FOUND", "The groupRef does not select a triplet in this revision.");
     const key = `${this.base.order[bar - 1]}:${channel}:${index}`;
     const found = tripletsIn(patternAt(this.song, bar), channel).find(group => this.identities.get(group) === key);
     if (!found) fail("TRIPLET_REMOVED_IN_BATCH", "An earlier operation removed or replaced this triplet.");
@@ -139,7 +158,8 @@ export class ScoreDraft {
       const unused = this.song.patterns[slot];
       const copy = { ...pattern, id: unused?.id ?? this.nextPatternId(), name: unused?.name ?? pattern.name,
         notes: pattern.notes.map(lane => lane.map(note => this.copyNote(note))) as typeof pattern.notes };
-      if (pattern.triplets) copy.triplets = pattern.triplets.map(lane => lane.map(group => this.copyGroup(group))) as NonNullable<Pattern["triplets"]>;
+      if (pattern.triplets)
+        copy.triplets = pattern.triplets.map((lane) => lane.map((group) => this.copyGroup(group))) as NonNullable<Pattern["triplets"]>;
       this.song.patterns[slot] = copy;
       this.song.order[bar - 1] = slot;
       this.warnings.add(`Bar ${bar} uses a copy of its shared pattern.`);
@@ -203,7 +223,10 @@ export class ScoreDraft {
       for (const ch of [0, 1, 2] as const) {
         const changesOctave = [...scheduled].some(slot => this.song.patterns[slot].notes[ch].some(note =>
           foldMidiToChipRange(this.base.chip, ch, note.pitch) !== foldMidiToChipRange(this.song.chip, ch, note.pitch)));
-        if (changesOctave) this.warnings.add(`Some ${tracks[ch]} notes will be octave-folded differently when switching from ${this.base.chip} to ${this.song.chip}.`);
+        if (changesOctave)
+          this.warnings.add(
+            `Some ${tracks[ch]} notes will be octave-folded differently when switching from ${this.base.chip} to ${this.song.chip}.`,
+          );
       }
     }
   }
@@ -228,7 +251,8 @@ function overlaps(
     if (otherBarsOnly && at === bar) continue;
     const wrapped = wrappedOrderBar(song, at);
     const pattern = patternAt(song, wrapped);
-    if (tripletsIn(pattern, channel).some(group => spansOverlap(start, note.length, (at - 1) * STEPS + group.step, group.spanSteps))) return true;
+    if (tripletsIn(pattern, channel).some((group) => spansOverlap(start, note.length, (at - 1) * STEPS + group.step, group.spanSteps)))
+      return true;
     const notes = replacementAt?.(wrapped) ?? pattern.notes[channel];
     for (const other of notes) {
       const otherStart = (at - 1) * STEPS + other.step;
@@ -253,7 +277,11 @@ export function editOneNote(draft: ScoreDraft, input: EditNoteOperation): number
         const sourceBar = wrappedOrderBar(draft.base, at);
         const relativeStep = (bar - at) * STEPS + step;
         const held = patternAt(draft.base, sourceBar).notes[channel].find(n => n.step < relativeStep && n.step + n.length > relativeStep);
-        if (held) fail("HELD_NOTE", `The sounding note starts in bar ${sourceBar}, beat ${Math.floor(held.step / 4) + 1}, substep ${held.step % 4}.`);
+        if (held)
+          fail(
+            "HELD_NOTE",
+            `The sounding note starts in bar ${sourceBar}, beat ${Math.floor(held.step / 4) + 1}, substep ${held.step % 4}.`,
+          );
       }
       fail("NOTE_NOT_FOUND", "No note starts at that position.");
     }
@@ -316,7 +344,10 @@ export function analyzeHarmony(song: Song, range: BarRange) {
   const pool: Chord[] = scale.map((n, i) => {
     const third = pc(scale[(i + 2) % 7] - n);
     const fifth = pc(scale[(i + 4) % 7] - n);
-    return { root: pc(song.rootNote + n), quality: third === 3 ? (fifth === 6 ? "diminished" : "minor") : (fifth === 8 ? "augmented" : "major") };
+    return {
+      root: pc(song.rootNote + n),
+      quality: third === 3 ? (fifth === 6 ? "diminished" : "minor") : fifth === 8 ? "augmented" : "major",
+    };
   });
   return Array.from({ length: range.toBar - range.fromBar + 1 }, (_, i) => {
     const bar = range.fromBar + i;
@@ -324,7 +355,12 @@ export function analyzeHarmony(song: Song, range: BarRange) {
     const weight = notes.reduce((sum, n) => sum + n.weight, 0);
     const ranked = pool.map(chord => {
       const match = notes.reduce((sum, n) => sum + (contains(chord, n.pitch) ? n.weight : 0), 0);
-      return { ...chord, name: chordName(chord), function: chordFunction(song, chord), fit: weight ? Number((match / weight).toFixed(3)) : null };
+      return {
+        ...chord,
+        name: chordName(chord),
+        function: chordFunction(song, chord),
+        fit: weight ? Number((match / weight).toFixed(3)) : null,
+      };
     }).sort((a, b) => (b.fit ?? 0) - (a.fit ?? 0) || Number(b.function === "tonic") - Number(a.function === "tonic"));
     const uncertainty = !notes.length ? "no_evidence" : (ranked[0].fit! - ranked[1].fit! < 0.15 ? "ambiguous" : "lower");
     return { bar, uncertainty, candidates: ranked.slice(0, 3), tonic: pool[0] };
@@ -334,7 +370,9 @@ export function analyzeHarmony(song: Song, range: BarRange) {
 function soundingLeadPitch(song: Song, bar: number, step: number): number | undefined {
   for (let at = bar; at >= bar - 4; at--) {
     const relativeStep = step + (bar - at) * STEPS;
-    const lead = [...soundingNotes(patternAt(song, wrappedOrderBar(song, at)), 0)].findLast(n => n.step <= relativeStep && n.step + n.length > relativeStep);
+    const lead = [...soundingNotes(patternAt(song, wrappedOrderBar(song, at)), 0)].findLast(
+      (n) => n.step <= relativeStep && n.step + n.length > relativeStep,
+    );
     if (lead) return foldMidiToChipRange(song.chip, 0, lead.pitch);
   }
   return undefined;
@@ -353,7 +391,8 @@ export function proposeParts(draft: ScoreDraft, input: ToolInput<"propose_accomp
       if (plan.length > 1) plan[plan.length - 2] = { root: pc(song.rootNote + 7), quality: "dominant7" };
     }
   }
-  if (!input.chords && analysis.some(row => row.uncertainty !== "lower")) draft.warnings.add("Some chords are ambiguous; audition or supply explicit chords.");
+  if (!input.chords && analysis.some((row) => row.uncertainty !== "lower"))
+    draft.warnings.add("Some chords are ambiguous; audition or supply explicit chords.");
   const channels: (1 | 2)[] = input.part === "both" ? [1, 2] : [input.part === "bass" ? 2 : 1];
   const offsets = input.groove === "syncopated"
     ? { sparse: [0, 10], medium: [0, 6, 10, 14], busy: [0, 3, 6, 8, 10, 13, 14] }[input.density]
@@ -404,6 +443,13 @@ export function proposeParts(draft: ScoreDraft, input: ToolInput<"propose_accomp
       draft.write(bar, channel, notes);
     }
   }
-  if (input.mode === "replace" && generated === 0) fail("NO_ACCOMPANIMENT", "No replacement accompaniment fits without overlapping notes outside the selected bars.");
-  return plan.map((chord, i) => ({ bar: analysis[i].bar, root: chord.root, quality: chord.quality, name: chordName(chord), function: chordFunction(song, chord) }));
+  if (input.mode === "replace" && generated === 0)
+    fail("NO_ACCOMPANIMENT", "No replacement accompaniment fits without overlapping notes outside the selected bars.");
+  return plan.map((chord, i) => ({
+    bar: analysis[i].bar,
+    root: chord.root,
+    quality: chord.quality,
+    name: chordName(chord),
+    function: chordFunction(song, chord),
+  }));
 }

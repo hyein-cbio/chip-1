@@ -28,6 +28,7 @@
     "desktop:package": "npm run build && electron-forge package",
     "desktop:make": "npm run build && electron-forge make",
     "typecheck": "tsc -p tsconfig.json",
+    "format": "prettier --write",
     "build:audio": "node src/audio/nativeHelper.ts",
     "test": "node --test test/*.test.ts",
     "prepack": "npm run build"
@@ -53,6 +54,7 @@
     "electron": "^45.6.1",
     "esbuild": "^0.28.2",
     "glob": "^14.0.9",
+    "prettier": "3.10.1",
     "typescript": "7.0.2"
   },
   "overrides": {

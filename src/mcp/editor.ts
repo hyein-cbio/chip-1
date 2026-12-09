@@ -4,7 +4,16 @@ import { getChipPitchRange } from "../audio/chipDriver.ts";
 import { ChipSynth } from "../audio/synth.ts";
 import { renderSongToPcmWithChip } from "../audio/wav.ts";
 import { patternHasEvents, tripletsIn } from "../model/triplets.ts";
-import { CHIP_ENGINES, createEmptyPattern, STEPS_PER_PATTERN, type ChannelId, type Note, type Pattern, type Song, type TripletGroup } from "../model/types.ts";
+import {
+  CHIP_ENGINES,
+  createEmptyPattern,
+  STEPS_PER_PATTERN,
+  type ChannelId,
+  type Note,
+  type Pattern,
+  type Song,
+  type TripletGroup,
+} from "../model/types.ts";
 import { MAX_SONG_FILE_BYTES } from "../model/songSchema.ts";
 import { analyzeHarmony, type BarRange, checkRange, editOneNote, patternAt, proposeParts, ScoreDraft } from "./music.ts";
 import { buildReview, type EditReview, orderEntries, previewPage } from "./review.ts";
@@ -55,14 +64,20 @@ export class EditorSession {
     const json = JSON.stringify(snapshot.song);
     const old = this.current;
     if (!old || old.documentId !== snapshot.documentId || old.historyRevision !== snapshot.historyRevision || old.json !== json) {
-      this.current = { documentId: snapshot.documentId, historyRevision: snapshot.historyRevision, json, revision: (old?.revision ?? 0) + 1 };
+      this.current = {
+        documentId: snapshot.documentId,
+        historyRevision: snapshot.historyRevision,
+        json,
+        revision: (old?.revision ?? 0) + 1,
+      };
     }
     return { ...snapshot, dirty: json !== savedSnapshot, songId: snapshot.documentId, revision: this.current!.revision };
   }
 
   private checked(base: Revision) {
     const current = this.read();
-    if (current.songId !== base.songId || current.revision !== base.revision) fail("REVISION_CONFLICT", "The open song changed. Read its context and make a fresh preview.");
+    if (current.songId !== base.songId || current.revision !== base.revision)
+      fail("REVISION_CONFLICT", "The open song changed. Read its context and make a fresh preview.");
     return current;
   }
 
@@ -95,10 +110,14 @@ export class EditorSession {
       if (through > bar) sustained.set(bar, through);
     }
     if (extendSustain) {
-      range = { fromBar: range.fromBar, toBar: Math.min(Math.max(range.toBar, ...sustained.values()), draft.song.order.length, range.fromBar + MAX_PREVIEW_BARS - 1) };
+      range = {
+        fromBar: range.fromBar,
+        toBar: Math.min(Math.max(range.toBar, ...sustained.values()), draft.song.order.length, range.fromBar + MAX_PREVIEW_BARS - 1),
+      };
     }
     review.scope = `#${range.fromBar}–${range.toBar}`;
-    if (review.bars?.some(({ bar }) => bar < range.fromBar || bar > range.toBar)) warnings.push("The edit also changes bars outside the audition range.");
+    if (review.bars?.some(({ bar }) => bar < range.fromBar || bar > range.toBar))
+      warnings.push("The edit also changes bars outside the audition range.");
     if ([...sustained].some(([bar, through]) => bar >= range.fromBar && bar <= range.toBar && through > range.toBar)) {
       warnings.push("The audition ends before some edited notes finish sounding.");
     }
@@ -123,7 +142,8 @@ export class EditorSession {
       const approval = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
       // Terminal and Electron both use createChip1App's hook, which closes the dialog and settles on abort.
       const approved = await this.hooks.approve(review, approval);
-      if (!approved || approval.aborted || performance.now() >= deadline) fail("NOT_APPROVED", "The edit was cancelled, declined, or timed out.");
+      if (!approved || approval.aborted || performance.now() >= deadline)
+        fail("NOT_APPROVED", "The edit was cancelled, declined, or timed out.");
       return await action();
     } finally {
       this.approving = false;
@@ -133,7 +153,8 @@ export class EditorSession {
   async run(request: ToolRequest, signal: AbortSignal): Promise<object> {
     switch (request.name) {
       case "get_song_context": {
-        const { song, songId, revision, dirty, activePattern, activeChannel, cursorPitch, cursorStep, scoreSelection, tripletSelection } = this.read();
+        const { song, songId, revision, dirty, activePattern, activeChannel, cursorPitch, cursorStep, scoreSelection, tripletSelection } =
+          this.read();
         const lastEditId = this.lastEdit?.revision === revision ? this.lastEdit.id : null;
         const order = orderEntries(song);
         const barCandidates = (slot: number) => order.filter(entry => entry.patternSlot === slot + 1).map(entry => entry.bar);
@@ -232,7 +253,8 @@ export class EditorSession {
               break;
             }
             case "edit_note": {
-              if (op.noteRef && !op.noteRef.startsWith(`r${base.revision}:`)) fail("REVISION_CONFLICT", "Read a fresh noteRef for this revision.");
+              if (op.noteRef && !op.noteRef.startsWith(`r${base.revision}:`))
+                fail("REVISION_CONFLICT", "Read a fresh noteRef for this revision.");
               bars.push(editOneNote(draft, op));
               break;
             }
@@ -253,7 +275,8 @@ export class EditorSession {
                   const next = draft.copyGroup(group);
                   for (const slot of next.slots) if (slot.type === "note") {
                     slot.pitch += op.semitones;
-                    if (slot.pitch < 0 || slot.pitch > 127) fail("INVALID_TRIPLET", `Bar ${op.bar}, ${op.track}: transposition exceeds MIDI range.`);
+                    if (slot.pitch < 0 || slot.pitch > 127)
+                      fail("INVALID_TRIPLET", `Bar ${op.bar}, ${op.track}: transposition exceeds MIDI range.`);
                   }
                   return next;
                 });
@@ -329,7 +352,8 @@ export class EditorSession {
       case "commit_edit": {
         const p = this.preview(request.input.previewId);
         if (this.rendering) fail("EDITOR_BUSY", "Wait for the audition to start before requesting approval.");
-        if (this.auditionedProposal !== p.id) fail("AUDITION_REQUIRED", "Audition this exact preview with version 'proposed' before requesting approval.");
+        if (this.auditionedProposal !== p.id)
+          fail("AUDITION_REQUIRED", "Audition this exact preview with version 'proposed' before requesting approval.");
         return this.withApproval(p.review, signal, async () => {
           // Expiry gates opening the dialog; the separate approval deadline governs once it is open.
           this.checked(p);
@@ -351,7 +375,8 @@ export class EditorSession {
         const input = request.input;
         const check = () => {
           this.checked(input);
-          if (input.editId !== this.lastEdit?.id || input.revision !== this.lastEdit.revision) fail("UNDO_CONFLICT", "That MCP edit is no longer the latest unchanged edit.");
+          if (input.editId !== this.lastEdit?.id || input.revision !== this.lastEdit.revision)
+            fail("UNDO_CONFLICT", "That MCP edit is no longer the latest unchanged edit.");
         };
         check();
         return this.withApproval({ kind: "undo", scope: "", lines: [], warnings: [] }, signal, () => {

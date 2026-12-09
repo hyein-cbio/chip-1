@@ -116,9 +116,13 @@ export function buildReview(before: Song, after: Song, scope: string, warnings: 
     if (!lanes) {
       const beforePattern = old ? before.patterns[old.patternSlot - 1] : undefined;
       const afterPattern = next ? after.patterns[next.patternSlot - 1] : undefined;
-      lanes = ([0, 1, 2, 3] as const).map(ch => ({ track: tracks[ch], notes: noteChanges(beforePattern?.notes[ch] ?? [], afterPattern?.notes[ch] ?? [], ch),
-        triplets: tripletChanges(tripletsIn(beforePattern, ch), tripletsIn(afterPattern, ch)) }))
-        .filter(lane => lane.notes.length > 0 || lane.triplets.length > 0);
+      lanes = ([0, 1, 2, 3] as const)
+        .map((ch) => ({
+          track: tracks[ch],
+          notes: noteChanges(beforePattern?.notes[ch] ?? [], afterPattern?.notes[ch] ?? [], ch),
+          triplets: tripletChanges(tripletsIn(beforePattern, ch), tripletsIn(afterPattern, ch)),
+        }))
+        .filter((lane) => lane.notes.length > 0 || lane.triplets.length > 0);
       byPatternPair.set(cacheKey, lanes);
     }
     if (changed || lanes.length) {
