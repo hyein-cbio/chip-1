@@ -4,7 +4,6 @@ import {
   type AppOptions,
   type Frame,
   type Key,
-  matchesShortcut,
   paint,
   type Rect,
   split,
@@ -83,6 +82,7 @@ import {
   selectRepitchNote,
   toggleRepitch,
 } from "./pitchEntry.ts";
+import { createEditorShortcuts } from "./shortcuts.ts";
 import { drawSidebar } from "./sidebar.ts";
 import {
   announcePitchRelation,
@@ -1203,6 +1203,40 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     announcePitchRelation(state);
   };
 
+  const handleShortcut = createEditorShortcuts({
+    repitch: () => toggleRepitch(state),
+    save: saveCurrentSong,
+    undo: undoEdit,
+    redo: redoEdit,
+    chip: () => { state.dialog = "chip"; },
+    mml: openMmlDialog,
+    riff: () => { if (state.inputMode !== "repitch") doRiffGenerate(); },
+    open: openSongsDialog,
+    scale: () => { state.dialog = "scale"; },
+    rename: () => {
+      state.renameDraft = state.song.title;
+      state.dialog = "rename";
+    },
+    wav: triggerExportWav,
+    score: triggerExportWebScore,
+    patch: () => cycleChannelStyle(state),
+    duty: () => cycleChannelDuty(state),
+    ghosts: () => toggleGhostNotes(state),
+    scaleLock: () => toggleScaleLock(state),
+    playMode: () => {
+      togglePlayMode(state);
+      state.orderPageAnchor = null;
+    },
+    addOrder: () => appendOrderPattern(state),
+    newPattern: () => addPattern(state),
+    duplicatePattern: () => duplicatePreviousPattern(state),
+    orderNavigation: (key) => {
+      const direction = key.name === "left" ? -1 : 1;
+      jumpToOrderSlot(state, state.synth.getPlaybackState().orderIndex + direction);
+    },
+    quit: requestQuit,
+  });
+
   const keys = (key: Key): boolean => {
     if (key.mouse?.action !== "drag") state.swingDrag = false;
     const hadDrag = state.noteDrag !== null;
@@ -1247,99 +1281,8 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
 
     const status = state.messages.status;
 
-    // 2. Universal Ctrl+ shortcuts
-    if (matchesShortcut(key, "ctrl+u")) {
-      toggleRepitch(state);
-      return true;
-    }
-    if (matchesShortcut(key, "ctrl+s")) {
-      saveCurrentSong();
-      return true;
-    }
-    if (matchesShortcut(key, "ctrl+z")) {
-      undoEdit();
-      return true;
-    }
-    if (matchesShortcut(key, "ctrl+y")) {
-      redoEdit();
-      return true;
-    }
-    if (matchesShortcut(key, "ctrl+i")) {
-      state.dialog = "chip";
-      return true;
-    }
-    if (matchesShortcut(key, "ctrl+m")) {
-      openMmlDialog();
-      return true;
-    }
-    if (matchesShortcut(key, "ctrl+r")) {
-      if (state.inputMode === "repitch") return true;
-      doRiffGenerate();
-      return true;
-    }
-    if (matchesShortcut(key, "ctrl+o")) {
-      openSongsDialog();
-      return true;
-    }
-    if (matchesShortcut(key, "ctrl+k")) {
-      state.dialog = "scale";
-      return true;
-    }
-    if (matchesShortcut(key, "ctrl+n")) {
-      state.renameDraft = state.song.title;
-      state.dialog = "rename";
-      return true;
-    }
-    if (matchesShortcut(key, "ctrl+e")) {
-      triggerExportWav();
-      return true;
-    }
-    if (matchesShortcut(key, "ctrl+f")) {
-      triggerExportWebScore();
-      return true;
-    }
-    if (matchesShortcut(key, "ctrl+w")) {
-      cycleChannelStyle(state);
-      return true;
-    }
-    if (matchesShortcut(key, "ctrl+d")) {
-      cycleChannelDuty(state);
-      return true;
-    }
-    if (matchesShortcut(key, "ctrl+g")) {
-      toggleGhostNotes(state);
-      return true;
-    }
-    if (matchesShortcut(key, "ctrl+l")) {
-      toggleScaleLock(state);
-      return true;
-    }
-    if (matchesShortcut(key, "ctrl+p")) {
-      togglePlayMode(state);
-      state.orderPageAnchor = null;
-      return true;
-    }
-    if (matchesShortcut(key, "ctrl+a")) {
-      appendOrderPattern(state);
-      return true;
-    }
-    if (matchesShortcut(key, "ctrl+t")) {
-      addPattern(state);
-      return true;
-    }
-    if (matchesShortcut(key, "ctrl+b")) {
-      duplicatePreviousPattern(state);
-      return true;
-    }
-    if (matchesShortcut(key, "ctrl+left") || matchesShortcut(key, "ctrl+right")) {
-      const direction = key.name === "left" ? -1 : 1;
-      jumpToOrderSlot(state, state.synth.getPlaybackState().orderIndex + direction);
-      return true;
-    }
-    if (matchesShortcut(key, "ctrl+q") || matchesShortcut(key, "ctrl+c") || matchesShortcut(key, "ctrl+x")) {
-      requestQuit();
-      return true;
-    }
+    // Dialogs take keys before the app; shared commands take precedence over note entry.
+    if (handleShortcut(key)) return true;
 
     // Esc when no dialog is open: quick exit hint or Esc twice to quit safely
     if (key.name === "escape" && !state.dialog) {

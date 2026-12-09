@@ -9,6 +9,7 @@ import { MAX_TITLE_LENGTH, sanitizeText, stripUnsafeText } from "../model/songSc
 import { keyScaleLabel, NOTE_NAMES, SCALES } from "../model/theory.ts";
 import { CHIP_ENGINES, type ChipEngineId, type ScaleId } from "../model/types.ts";
 import { deletePattern, resetPattern } from "./arranger.ts";
+import { shortcutLabel } from "./shortcuts.ts";
 import { focusChannelRegister, getActivePattern, setStatus, type AppState } from "./state.ts";
 import { COLORS } from "./theme.ts";
 
@@ -699,7 +700,7 @@ function drawHelpDialog(frame: Frame, state: AppState): void {
   // Keep the shortcuts themselves shared between both languages.
   const composing = [
     ["B", m.pitchRhythm],
-    ["Ctrl+U", m.repitch],
+    [shortcutLabel("repitch"), m.repitch],
     ["1 2 3 4 5 6 7", m.degrees],
     ["⇧/⌥+1..7", m.accidentals],
     ["f / d / s / a / q", m.durations],
@@ -711,33 +712,35 @@ function drawHelpDialog(frame: Frame, state: AppState): void {
     ["Z / C", m.octave],
     ["Backspace", m.erase],
   ];
+  const compact = (...commands: Parameters<typeof shortcutLabel>[0][]) =>
+    commands.map(command => shortcutLabel(command).replace("Ctrl+", "^")).join(" / ");
   const controls = [
     ["Space", m.playback],
     ["F5", m.language],
     ["V", m.grid],
     ["Tab / F1..F4", m.channel],
-    ["I / Ctrl+I", m.chip],
-    ["G / Ctrl+W", m.patch],
+    [`I / ${shortcutLabel("chip")}`, m.chip],
+    [`G / ${shortcutLabel("patch")}`, m.patch],
     ["M / Shift+M", m.muteSolo],
     ["Option+↑/↓", m.transpose],
     ["K / L", m.scale],
     ["[ / ] / P", m.pattern],
-    ["Ctrl+T", m.newPattern],
-    ["Ctrl+B / [←+]", m.duplicatePreviousPattern],
+    [shortcutLabel("newPattern"), m.newPattern],
+    [`${shortcutLabel("duplicatePattern")} / [←+]`, m.duplicatePreviousPattern],
     ["[↺]", m.resetPattern],
     [m.patternActionsKey, m.patternActions],
     [m.selectScoreNoteKey, m.selectScoreNote],
     [m.dragKey, m.dragNote],
-    ["Ctrl+← / →", m.orderNavigation],
-    ["O / ^M / ^R", m.openEditRiff],
-    ["^S / ^E / ^C", m.saveExportQuit],
+    [`${shortcutLabel("orderNavigation")} / ${shortcutLabel("orderNavigation", 1)}`, m.orderNavigation],
+    [compact("open", "mml", "riff"), m.openEditRiff],
+    [compact("save", "wav", "quit"), m.saveExportQuit],
   ];
   const formatSection = (title: string, shortcuts: string[][], columns: number): string[] => {
     const heading = wrap(`── ${title} ──`, columns, ambiguousWidth);
-    if (columns < 22) {
+    const keyWidth = Math.max(...shortcuts.map(([key]) => widthOf(key, ambiguousWidth))) + 2;
+    if (columns - keyWidth < 8) {
       return [...heading, ...shortcuts.flatMap(([key, desc]) => wrap(`${key}: ${desc}`, columns, ambiguousWidth))];
     }
-    const keyWidth = Math.max(...shortcuts.map(([key]) => widthOf(key, ambiguousWidth))) + 2;
     return [
       ...heading,
       ...shortcuts.flatMap(([key, desc]) => {
