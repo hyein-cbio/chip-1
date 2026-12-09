@@ -58,12 +58,12 @@ Write melodies the way you hum or jot them down on paper using **relative scale 
 
 ## Piano Roll and Channel Controls
 
-- **Select a channel:** `F1` Lead, `F2` Harmony, `F3` Bass, `F4` Drums. `Tab` / `Shift+Tab` cycles forward or backward.
+- **Select a channel:** Click its header in the mixer, or use `F1` Lead, `F2` Harmony, `F3` Bass, and `F4` Drums. `Tab` / `Shift+Tab` cycles forward or backward.
 - **Edit the grid:** Press `V` to enter Grid mode. Move with the arrow keys; press `Enter` to add or remove a note, or `J` to preview the pitch without writing it. On a melodic channel, `,` / `.` shortens or lengthens the note under the cursor by one step (or changes the default length if the cell is empty). You can also left-click a grid cell to toggle a note or right-click to erase it.
 - **Move a note:** Left-drag an existing note. Drag horizontally to change its start step, vertically to change its pitch (or drum lane), or diagonally to change both. Release to commit or press `Esc` to cancel. Length and velocity stay the same. A drop outside the pattern or over another note on the same voice is rejected. Use `Ctrl+Z` to undo.
 - **Set the key and scale:** `Ctrl+K` opens the key/scale picker without transposing existing notes. `Ctrl+L` switches the piano roll between scale lock and all 12 semitones. With scale lock on, seven-note scales also show accidentals already written in the selected pattern and channel; unused out-of-scale pitches stay hidden. `Ctrl+G` shows or hides faint notes from the other melodic channels. In Grid mode, `Shift+↑` / `Shift+↓` transposes only the selected melodic channel in the current pattern by one semitone.
 - **Listen to individual parts:** Click `[M]` to mute a channel or `[S]` to solo it. In Grid mode, `M` mutes and `S` solos the selected channel. `Ctrl+W` cycles patches (including drum kits on CH4); `Ctrl+D` cycles the pulse duty on CH1 or CH2.
-- **Tempo and swing:** `(` / `)` changes the tempo by 4 BPM. Click `SWING` in the sidebar to cycle through the swing settings. Press `?` to open the in-app shortcut guide.
+- **Tempo and swing:** `(` / `)` changes the tempo by 4 BPM. Click or drag the sidebar’s `SWING` slider to select 0%, 4%, 8%, 14%, or 20%. Press `?` to open the in-app shortcut guide.
 
 ## Automatic Accompaniment and Arpeggios
 
@@ -86,7 +86,7 @@ To try generating accompaniment on a blank song, run `npm start -- --preset blan
 
 ## Saving, Safety & Limits
 
-- **Open or rename a song:** `Ctrl+O` (or `[SONGS]`) lists presets, including Blank Canvas, and saved songs in `songs/`. `Ctrl+N` edits the song title.
+- **Open or rename a song:** `Ctrl+O` (or `[SONGS]`) groups built-in presets (including Blank Canvas) and saved songs from `songs/`. Use `←` / `→` to fold or open groups and `Enter` on a song to load it. `Ctrl+N` edits the song title.
 - **Unsaved changes are never dropped silently**: quitting (or opening another song) with unsaved edits asks to *Save*, *Discard* or *Cancel*. Pressing `Ctrl+C` again inside that prompt force-quits, but writes a `songs/<title>-recovered.chip.json` copy first.
 - **`Ctrl+S`** saves to `songs/<title>.chip.json` (Unicode titles are kept). Saving re-uses the original file if its name matches the song title and its contents haven’t changed since you opened or last saved it. If the file changed on disk or the name belongs to a different song, CHIP-1 saves to a free name like `<title>-2.chip.json` instead. Writes are atomic. WAV / Web Score exports replace the previous export of the same title and say so in the status bar.
 - **Song files are treated as untrusted input**: `.chip.json` files are validated and clamped on load (unknown chips/scales, out-of-range notes, oversized files and control / bidi characters are rejected or stripped).

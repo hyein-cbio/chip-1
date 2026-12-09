@@ -1,6 +1,6 @@
 # CHIP-1 roadmap
 
-Deferred items and follow-ups are proposals, not release commitments. The MCP editing section documents the first implemented version.
+Deferred items and follow-ups are proposals, not release commitments. Implemented work is noted separately.
 
 ## Deferred sound engines
 
@@ -34,6 +34,36 @@ These links are references and implementation candidates, not code selected for 
 - **Node TUI (no GUI):** Plain Node.js does not expose OS MIDI ports. Evaluate [`@julusian/midi`](https://github.com/julusian/node-midi) (native RtMidi bindings, with prebuilt binaries on common platforms) and [`JZZ`](https://github.com/jazz-soft/JZZ) (a shared JavaScript API for browsers and Node; its Node hardware backend uses `jazz-midi`). Verify device discovery, hot-plug behavior, and packaging on the supported Node/OS targets. The terminal editor should not need to launch a browser or Electron to receive MIDI.
 - **Browser / Electron:** Evaluate [Web MIDI (`navigator.requestMIDIAccess()`)](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/requestMIDIAccess) in the trusted renderer. No separate MIDI window is needed, but the API requires a supported browser environment, a secure context, and user permission. CHIP-1 currently denies renderer permission requests; grant only the needed MIDI permission to the trusted app origin, without SysEx by default. Do not assume headless browser access works on every target.
 - **Vercel TUI `scriptc`:** Compatibility with these Node native add-ons is unverified. Keep the MIDI adapter separate from the editor and test it in a native build before promising support; consider a small MIDI helper process if direct loading does not work.
+
+## Vercel TUI upgrade and UI simplification
+
+**Status: implementation complete for the original scope.** This covers the `0.4.1` upgrade, Swing slider, ghost-note switch, channel tabs, Open Song tree, and shared shortcut keymap. Two runtime verification checks are still open.
+
+### Implemented
+
+- Upgraded `tui` from `0.2.1` to [`0.4.1`][tui-041] in the manifest and lockfile. Replaced hand-drawn buttons and click regions in the toolbar, mixer, arranger, and score ribbon with TUI `Button`. Mixer mute, solo, and ghost-note controls and the toolbar scale lock now use TUI `Switch`. The [shared adapters](./src/ui/controls.ts) preserve CHIP-1's labels and colors without taking keyboard focus away from the score editor.
+- Kept custom handling for piano-roll hit mapping, note dragging, score-token selection, right-click actions on durations and arranger slots, and the piano roll's pitch scrollbar. The MCP review dialog handles Ctrl+C as a decline without quitting the editor.
+- Replaced the Swing cycle button with a `Slider` that snaps to 0%, 4%, 8%, 14%, or 20% on pointer input. Loading or drawing a song preserves its saved swing, even between or beyond these stops. The mixer channel headers are now vertical `Tabs`, with all four meters kept visible. `Tab`/`Shift+Tab`, `F1`–`F4`, and score-editor arrows keep their existing roles.
+- The Open Song `Tree` groups built-in presets and saved songs. Moving the highlight or folding a group doesn't load a song; selecting a leaf uses the existing unsaved-changes prompt. Common Ctrl bindings now use `createKeymap` and supply their labels to the localized Help dialog. Pitch, Rhythm, Repitch, and Grid input still have their own rules.
+
+### Verification
+
+- [x] Automated tests (138 passed), TypeScript checks, CLI and desktop renderer builds, and npm packaging dry run.
+- [x] Node CLI smoke test in a PTY: raw keyboard and mouse input, terminal resize, channel selection, Swing, and quitting without saving.
+- [ ] Smoke-test input, mouse capture, and resize in the Electron/xterm GUI. The renderer build passed, but the GUI itself was not tested.
+- [ ] Verify terminal suspend/resume and input capture after resume where job control is supported.
+
+### Optional follow-ups (outside the completed scope)
+
+- Evaluate a BPM slider without changing tempo shortcuts. An editable volume control remains a separate feature; the mixer percentage is read-only.
+- Consider `drawHelp` for one-line hints and adaptive `split`/`align` for dialogs. Keep the full Help dialog, confirmation defaults, and the score editor's drag and right-click interactions.
+- Keep `scriptc` compatibility a separate evaluation. Use the [TUI component reference][tui-components] and [`createTestApp`][tui-testing] for future changes.
+
+Keep `tui/agent` optional and limited to UI inspection or smoke tests. The [CHIP-1 MCP song tools](#mcp-editing) still own revision checks, previews, approval, and Undo.
+
+[tui-041]: https://github.com/vercel-labs/tui/releases/tag/v0.4.1
+[tui-components]: https://tui-sdk.dev/docs/reference/components
+[tui-testing]: https://tui-sdk.dev/docs/guides/testing
 
 ## MCP editing
 
