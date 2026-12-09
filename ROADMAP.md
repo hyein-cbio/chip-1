@@ -23,6 +23,18 @@ These links are references and implementation candidates, not code selected for 
 [snes-adaptation]: https://unpkg.com/tetorica-fm2612@0.2.49/sources/SNES-SPC.md
 [snes-license]: https://unpkg.com/tetorica-fm2612@0.2.49/licenses/snes-spc/LICENSE
 
+## Instrument expansion
+
+Use [Walzer][walzer] as a reference for expanding CHIP-1 beyond chip voices while keeping the existing chip modes and CHIP-1's AGPL-3.0-only license unchanged. Walzer's [original code is MIT-licensed][walzer-license]; its [sound catalog has separate terms for third-party assets][walzer-sounds].
+
+- **Start with synthesized instruments:** Add a small set of presets using CHIP-1's own synthesis where possible. Evaluate Walzer's pulse, FM, and additive sounds as references before taking on a new engine or sample pack.
+- **Pilot sampled instruments:** Evaluate a small CC0 set from the Versilian Community Sample Library, such as grand piano, marimba, and timpani. Check that the instruments fit the existing track model and play back consistently in the editors and WAV export before expanding the catalog.
+- **Verify rights before shipping:** Record the pinned source and license for each reused code component, dependency, and sample or soundfont. Keep the applicable copyright and license notices with distributable builds and document them in [Third-party notices](./THIRD_PARTY_NOTICES.md). Exclude packs without verified redistribution rights, including Walzer's opt-in Dirt-Samples and drum-machine packs, from bundled instruments and built-in downloads.
+
+[walzer]: https://github.com/DominikScholz/walzer
+[walzer-license]: https://github.com/DominikScholz/walzer/blob/0409ec4b27f51588e89616562bce947a7a8c5905/LICENSE
+[walzer-sounds]: https://github.com/DominikScholz/walzer/blob/0409ec4b27f51588e89616562bce947a7a8c5905/docs/LICENSING.md
+
 ## Hardware MIDI input
 
 - **MIDI piano keyboards:** Select a USB-MIDI input device. Start with live audition on the selected track and step entry at the score cursor. Keep audition separate from recording so playing a keyboard does not change the score until recording is armed.
@@ -37,7 +49,7 @@ These links are references and implementation candidates, not code selected for 
 
 ## Vercel TUI upgrade and UI simplification
 
-**Status: implementation complete for the original scope.** This covers the `0.4.1` upgrade, Swing slider, ghost-note switch, channel tabs, Open Song tree, and shared shortcut keymap. Two runtime verification checks are still open.
+**Status: implementation complete for the original scope.** This covers the `0.4.1` upgrade, Swing slider, ghost-note switch, channel tabs, Open Song tree, and shared shortcut keymap.
 
 ### Implemented
 
@@ -50,7 +62,7 @@ These links are references and implementation candidates, not code selected for 
 
 - [x] Automated tests (138 passed), TypeScript checks, CLI and desktop renderer builds, and npm packaging dry run.
 - [x] Node CLI smoke test in a PTY: raw keyboard and mouse input, terminal resize, channel selection, Swing, and quitting without saving.
-- [ ] Smoke-test input, mouse capture, and resize in the Electron/xterm GUI. The renderer build passed, but the GUI itself was not tested.
+- [x] Packaged macOS arm64 GUI smoke test: keyboard input, score and piano-roll clicks, and selection after resize.
 - [ ] Verify terminal suspend/resume and input capture after resume where job control is supported.
 
 ### Optional follow-ups (outside the completed scope)
@@ -65,6 +77,12 @@ Keep `tui/agent` optional and limited to UI inspection or smoke tests. The [CHIP
 [tui-components]: https://tui-sdk.dev/docs/reference/components
 [tui-testing]: https://tui-sdk.dev/docs/guides/testing
 
+## Triplet notation
+
+**Implemented:** Two-pass entry, slot editing, version 2 JSON, live playback, WAV export, and MCP preview, approval, and Undo. See the [specification and test results (Korean)](./docs/chip-1-triplet-notation-and-mcp-spec.md).
+
+**Remaining:** Support triplets in MML and Web Score. Both currently reject unsupported operations rather than dropping groups or rounding them to the beat grid.
+
 ## MCP editing
 
 The running editor owns the song, including unsaved changes and undo history. On macOS and Linux, an opt-in local stdio MCP bridge connects to the explicitly named TUI or desktop session. The song tools do not simulate key presses. See [README](./README.md#mcp-editing-macos-and-linux) for setup.
@@ -73,10 +91,10 @@ The running editor owns the song, including unsaved changes and undo history. On
 
 | Tool | Behavior |
 | --- | --- |
-| `get_song_context` | Return song and revision IDs, key, tempo, chip, tracks, playback order, the cursor, and the selected score note. Request `{"include":["engines"]}` for chip metadata and playable MIDI ranges by track. |
-| `get_notes` | Read a bounded range of notes, including revision-scoped note references and their score positions. |
-| `preview_edit` | Stage a batch of arrangement, note, tempo or chip edits. Return a preview ID, affected bars, ORDER before/after when changed, and warnings without changing the song. |
-| `get_preview_details` | Read exact per-note before/after changes, including affected repeat occurrences and ORDER. Use `offset` and `limit` (1–128), follow `nextOffset`, and optionally filter by `bar`. |
+| `get_song_context` | Return song and revision IDs, key, tempo, chip, tracks, playback order, the cursor, and the selected score note or triplet slot. Request `{"include":["engines"]}` for chip metadata and playable MIDI ranges by track. |
+| `get_notes` | Read notes and triplet groups in a bounded bar range, with score positions and revision-scoped references. |
+| `preview_edit` | Stage arrangement, note, triplet, tempo, or chip edits. Return a preview ID, affected bars, ORDER before/after when changed, and warnings without changing the song. |
+| `get_preview_details` | Read exact note and triplet changes, including affected repeat occurrences and ORDER. Use `offset` and `limit` (1–128), follow `nextOffset`, and optionally filter by `bar`. |
 | `play_preview` | Audition the original or proposed version of this exact preview in the editor. Appended bars are silent in the original apart from any preceding sound that carries over. |
 | `commit_edit` | Require the proposed version of this preview to have started playing, then ask for approval in the editor. Reject a stale preview; make the entire edit one Undo step and do not auto-save. |
 | `undo_edit` | Revert the expected last edit; report a conflict rather than undoing a newer user edit. |
