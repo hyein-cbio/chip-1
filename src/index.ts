@@ -2,7 +2,7 @@
 import { inspect } from "node:util";
 import { getMessages } from "./i18n/index.ts";
 import { validSessionName } from "./mcp/sessionName.ts";
-import { stripUnsafeText } from "./model/songSchema.ts";
+import { SongFormatError, stripUnsafeText } from "./model/songSchema.ts";
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
@@ -26,6 +26,8 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error(stripUnsafeText(inspect(err), true));
+  // A bad song file, a busy MCP session or a file system error needs its message; anything else is a bug.
+  const expected = err instanceof SongFormatError || (err instanceof Error && typeof (err as { code?: unknown }).code === "string");
+  console.error(stripUnsafeText(expected ? err.message : inspect(err), true));
   process.exitCode = 1;
 });

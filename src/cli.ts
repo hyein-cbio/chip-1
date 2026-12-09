@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+import { parseArgs } from "node:util";
 import { exportSongToWavWithChip } from "./audio/wav.ts";
 import { exportSongToWebScore } from "./export/webScore.ts";
 import { DEFAULT_LOCALE, getMessages, isLocale } from "./i18n/index.ts";
@@ -5,143 +8,111 @@ import { validSessionName } from "./mcp/sessionName.ts";
 import { SONG_PRESETS } from "./model/presets.ts";
 import { loadSongFromFile, type SongFileRevision } from "./model/project.ts";
 import { stripUnsafeText } from "./model/songSchema.ts";
-import { type ChipEngineId, chipEngineInfo, isChipEngineId, type Song } from "./model/types.ts";
+import { CHIP_ENGINES, chipEngineInfo, isChipEngineId, type Song } from "./model/types.ts";
 import { createChip1App } from "./ui/app.ts";
 import { type EditorApp, runEditorSession } from "./ui/session.ts";
 
+const OPTIONS = {
+  help: { type: "boolean", short: "h" },
+  lang: { type: "string" },
+  "mcp-session": { type: "string" },
+  headless: { type: "boolean" },
+  "no-audio": { type: "boolean" },
+  theme: { type: "string" },
+  preset: { type: "string" },
+  chip: { type: "string" },
+  "export-wav": { type: "string" },
+  "export-score": { type: "string" },
+} as const;
+
+function fail(message: string): void {
+  console.error(stripUnsafeText(message, true));
+  process.exitCode = 1;
+}
+
+function sameFile(a: string, b: string): boolean {
+  const [statA, statB] = [a, b].map((file) => fs.statSync(file, { throwIfNoEntry: false }));
+  return path.resolve(a) === path.resolve(b) || (!!statA && !!statB && statA.dev === statB.dev && statA.ino === statB.ino);
+}
+
 export async function runEditorCli(args: string[]): Promise<void> {
-  let locale = DEFAULT_LOCALE;
-  let help = false;
-  let presetId = "overworld";
-  let chipOverride: ChipEngineId | null = null;
-  let filePath: string | null = null;
-  let exportWavPath: string | null = null;
-  let exportScorePath: string | null = null;
-  let scoreTheme: "paper" | "neon" = "paper";
-  let scoreEmbedAudio = true;
-  let headless = false;
-  let mcpSession: string | undefined;
+  // Resolve the language before anything else is printed, regardless of option order.
+  const { tokens } = parseArgs({ args, options: OPTIONS, allowPositionals: true, strict: false, tokens: true });
+  const lastOption = (name: string) => tokens.filter((token) => token.kind === "option").findLast((token) => token.name === name);
+  const lang = lastOption("lang");
+  if (lang && !isLocale(lang.value)) return fail(getMessages(DEFAULT_LOCALE).cli.invalidLanguage);
+  const locale = isLocale(lang?.value) ? lang.value : DEFAULT_LOCALE;
+  const messages = getMessages(locale);
+  const m = messages.cli;
+  const session = lastOption("mcp-session");
+  if (session && !validSessionName(session.value)) return fail(m.invalidMcpSession);
 
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === "-h" || arg === "--help") {
-      help = true;
-      continue;
-    }
-    if (arg === "--lang" || arg.startsWith("--lang=")) {
-      const value = arg === "--lang" ? args[++i] : arg.slice("--lang=".length);
-      if (!isLocale(value)) {
-        console.error(getMessages(locale).cli.invalidLanguage);
-        process.exitCode = 1;
-        return;
-      }
-      locale = value;
-      continue;
-    }
-    if (arg === "--mcp-session" || arg.startsWith("--mcp-session=")) {
-      const value = arg === "--mcp-session" ? args[++i] : arg.slice("--mcp-session=".length);
-      if (!validSessionName(value)) {
-        console.error(getMessages(locale).cli.invalidMcpSession);
-        process.exitCode = 1;
-        return;
-      }
-      mcpSession = value;
-      continue;
-    }
-    if (arg === "--headless") {
-      headless = true;
-      continue;
-    }
-    if (arg === "--no-audio") {
-      scoreEmbedAudio = false;
-      continue;
-    }
-    if (arg === "--theme" && args[i + 1]) {
-      const t = args[++i];
-      if (t === "paper" || t === "neon") scoreTheme = t;
-      continue;
-    }
-    if (arg === "--preset" && args[i + 1]) {
-      presetId = args[++i];
-      continue;
-    }
-    if (arg === "--chip" && args[i + 1]) {
-      const val = args[++i];
-      if (isChipEngineId(val)) {
-        chipOverride = val;
-      }
-      continue;
-    }
-    if (arg === "--export-wav" && args[i + 1]) {
-      exportWavPath = args[++i];
-      continue;
-    }
-    if (arg === "--export-score" && args[i + 1]) {
-      exportScorePath = args[++i];
-      continue;
-    }
-    if (!arg.startsWith("-")) {
-      filePath = arg;
-    }
+  let parsed;
+  try {
+    parsed = parseArgs({ args, options: OPTIONS, allowPositionals: true, strict: true });
+  } catch (err) {
+    return fail(m.invalidArguments(err instanceof Error ? err.message : String(err)));
   }
-
-  // Resolve the language before printing help, regardless of option order.
-  if (help) {
-    console.log(getMessages(locale).cli.help);
+  const { values, positionals } = parsed;
+  if (values.help) {
+    console.log(m.help);
     return;
+  }
+  if (positionals.length > 1) return fail(m.oneSong);
+  if (values.theme !== undefined && values.theme !== "paper" && values.theme !== "neon") return fail(m.invalidTheme);
+  if (values.chip !== undefined && !isChipEngineId(values.chip)) return fail(m.invalidChip(CHIP_ENGINES.map(({ id }) => id)));
+  const preset = SONG_PRESETS.find((p) => p.id === (values.preset ?? "overworld"));
+  if (!preset) return fail(m.invalidPreset(SONG_PRESETS.map(({ id }) => id)));
+  const [filePath] = positionals;
+  const exportScorePath = values["export-score"];
+  const exportWavPath = values["export-wav"];
+  for (const target of [exportScorePath, exportWavPath]) {
+    // An export must never replace the song it was made from, or any other song file.
+    if (target !== undefined && (/\.chip\.json$/i.test(target) || (filePath !== undefined && sameFile(target, filePath)))) {
+      return fail(m.exportOverSong(target));
+    }
   }
 
   let initialSong: Song;
   let initialSongFile: SongFileRevision | null = null;
-  if (filePath) {
+  if (filePath !== undefined) {
     const loaded = loadSongFromFile(filePath, { withRevision: true });
     initialSong = loaded.song;
     initialSongFile = loaded.revision;
   } else {
-    const preset = SONG_PRESETS.find((p) => p.id === presetId) ?? SONG_PRESETS[0];
     initialSong = preset.create();
   }
-  if (chipOverride) {
-    initialSong.chip = chipOverride;
-  }
+  if (values.chip !== undefined && isChipEngineId(values.chip)) initialSong.chip = values.chip;
+  const chipName = chipEngineInfo(initialSong.chip).name;
 
-  // Headless one-shot VexFlow Web Score (.html) export!
-  if (exportScorePath) {
-    if (initialSong.order.some(index => initialSong.patterns[index]?.triplets)) throw new Error(getMessages(locale).status.tripletScore);
+  // Headless one-shot exports through the song's real sound chip.
+  if (exportScorePath !== undefined) {
+    if (initialSong.order.some((index) => initialSong.patterns[index]?.triplets)) return fail(messages.status.tripletScore);
     const res = await exportSongToWebScore(initialSong, {
       outputPath: exportScorePath,
-      embedAudio: scoreEmbedAudio,
-      defaultTheme: scoreTheme,
+      embedAudio: !values["no-audio"],
+      defaultTheme: values.theme === "neon" ? "neon" : "paper",
     });
-    const chipName = chipEngineInfo(initialSong.chip).name;
-    console.log(
-      `Exported Web Score "${initialSong.title}" [${chipName}] -> ${stripUnsafeText(res.filePath)} (${res.bars} bars, ${Math.round(res.bytes / 1024)} KB${res.hasEmbeddedAudio ? ", embedded audio" : ""})`,
-    );
-    return;
+    console.log(stripUnsafeText(m.exportedScore(initialSong.title, chipName, res.filePath, res.bars, Math.round(res.bytes / 1024), res.hasEmbeddedAudio)));
   }
-
-  // Headless one-shot WAV export using REAL emulated hardware sound chip!
-  if (exportWavPath) {
-    const res = await exportSongToWavWithChip(initialSong, {
-      mode: "song",
-      outputPath: exportWavPath,
-    });
-    const chipName = chipEngineInfo(initialSong.chip).name;
-    console.log(
-      `Exported "${initialSong.title}" [${chipName}] -> ${stripUnsafeText(res.filePath)} (${res.durationSec.toFixed(2)}s, ${Math.round(res.bytes / 1024)} KB)`,
-    );
-    return;
+  if (exportWavPath !== undefined) {
+    const res = await exportSongToWavWithChip(initialSong, { mode: "song", outputPath: exportWavPath });
+    console.log(stripUnsafeText(m.exportedWav(initialSong.title, chipName, res.filePath, res.durationSec, Math.round(res.bytes / 1024))));
   }
+  if (exportScorePath !== undefined || exportWavPath !== undefined) return;
 
   let app: EditorApp | null = null;
   const controller = createChip1App({
     locale,
     initialSong,
     initialSongFile,
-    headlessAudio: headless,
+    headlessAudio: values.headless,
     onQuit: () => app?.stop(),
   });
-  const code = await runEditorSession(controller, { mcpSession, started: (started) => { app = started; } });
+  const code = await runEditorSession(controller, {
+    mcpSession: values["mcp-session"],
+    started: (started) => { app = started; },
+  });
   if (code !== 0 && code !== 130) {
     process.exitCode = code;
   }

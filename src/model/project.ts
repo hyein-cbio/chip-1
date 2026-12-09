@@ -137,8 +137,21 @@ export function adjustNoteLength(
   const nextStep = pattern.notes[channelId].reduce((next, other) =>
     other.step > note.step ? Math.min(next, other.step) : next,
     tripletsIn(pattern, channelId).find(group => group.step > note.step)?.step ?? pattern.steps);
-  note.length = Math.max(1, Math.min(nextStep - note.step, note.length + delta));
+  // Grow up to the next onset in this bar. A note already held past it (a tie across bars) keeps its length.
+  const longest = Math.max(nextStep - note.step, note.length);
+  note.length = Math.max(1, Math.min(longest, note.length + delta));
   return note;
+}
+
+/** Transposes melodic notes and triplet slots. Changes nothing and returns false if any pitch would leave MIDI 0–127. */
+export function transposePitches(patterns: readonly Pattern[], channels: readonly (0 | 1 | 2)[], semitones: number): boolean {
+  const pitched = patterns.flatMap((pattern) => channels.flatMap((channel) => [
+    ...pattern.notes[channel],
+    ...tripletsIn(pattern, channel).flatMap((group) => group.slots.filter((slot) => slot.type === "note")),
+  ]));
+  if (pitched.some(({ pitch }) => pitch + semitones < 0 || pitch + semitones > 127)) return false;
+  for (const item of pitched) item.pitch += semitones;
+  return true;
 }
 
 /** Remove a pattern slot and reindex surviving ORDER entries without changing their sequence. */
@@ -345,7 +358,8 @@ export function loadSongFromFile(filePath: string, options: { withRevision: true
 export function loadSongFromFile(filePath: string, options?: { withRevision: true }) {
   try {
     const bytes = readSongFileBytes(filePath);
-    const song = normalizeSong(JSON.parse(bytes.toString("utf8")));
+    // Some editors start UTF-8 files with a byte order mark, which JSON does not allow.
+    const song = normalizeSong(JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, "")));
     return options?.withRevision ? { song, revision: songFileRevision(filePath, bytes) } : song;
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);

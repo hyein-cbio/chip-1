@@ -16,6 +16,7 @@ import { buildWebScoreHtml } from "../src/export/webScore.ts";
 import { channelToMml, parseMmlToNotes } from "../src/model/notation.ts";
 import { createBlankSong, createOverworldQuest } from "../src/model/presets.ts";
 import {
+  adjustNoteLength,
   listSavedSongs,
   loadSongFromFile,
   saveRecoveryCopy,
@@ -37,6 +38,7 @@ import {
   type Song,
 } from "../src/model/types.ts";
 import { createChip1App } from "../src/ui/app.ts";
+import { getChannelRows } from "../src/ui/state.ts";
 
 function tmpDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -1245,5 +1247,90 @@ describe("Durable files", () => {
     await assert.rejects(synth.setChipEngine("sid"), /no driver/);
     assert.equal(song.chip, "sid");
     assert.equal(synth.activeChipId, "dsp");
+  });
+});
+
+describe("Editing edge cases", () => {
+  it("keeps a note held across the barline when its length is changed", () => {
+    const song = emptySong(2);
+    song.patterns[0].notes[0] = [{ step: 8, pitch: 60, length: 24, velocity: 0.8 }];
+    const pattern = song.patterns[0];
+    assert.equal(adjustNoteLength(pattern, 0, 8, 60, 1)?.length, 24, "lengthening never shortens");
+    assert.equal(adjustNoteLength(pattern, 0, 8, 60, -1)?.length, 23);
+  });
+
+  it("records Undo only when a grid length key changes the note", async (t) => {
+    const song = emptySong(1);
+    song.patterns[0].notes[0] = [{ step: 15, pitch: 60, length: 1, velocity: 0.8 }];
+    const ctrl = createChip1App({ initialSong: song, headlessAudio: true });
+    t.after(() => ctrl.dispose());
+    await ctrl.initChip();
+    const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+    app.type("v");
+    ctrl.state.cursorStep = 15;
+    ctrl.state.cursorRow = getChannelRows(ctrl.state).indexOf(60);
+    app.type(".");
+    assert.equal(ctrl.state.song.patterns[0].notes[0][0].length, 1);
+    assert.equal(ctrl.state.undo.canUndo, false);
+    app.type(",");
+    app.type(".");
+    assert.equal(ctrl.state.undo.canUndo, false, "a note at its minimum length does not change either");
+  });
+
+  it("transposes the key exactly or not at all", async (t) => {
+    const song = emptySong(1);
+    song.patterns[0].notes[0] = [{ step: 0, pitch: 100, length: 1, velocity: 0.8 }];
+    song.patterns[0].notes[1] = [{ step: 0, pitch: 127, length: 1, velocity: 0.8 }];
+    const ctrl = createChip1App({ initialSong: song, headlessAudio: true });
+    t.after(() => ctrl.dispose());
+    await ctrl.initChip();
+    const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+    app.press("alt+down");
+    assert.deepEqual(ctrl.state.song.patterns[0].notes.slice(0, 2).map((lane) => lane[0].pitch), [99, 126]);
+    app.press("alt+up");
+    app.press("alt+up");
+    assert.deepEqual(ctrl.state.song.patterns[0].notes.slice(0, 2).map((lane) => lane[0].pitch), [100, 127]);
+    assert.equal(ctrl.state.song.rootNote, 0);
+    assert.match(ctrl.state.statusText, /^Not transposed/);
+  });
+
+  it("shows written triplet accidentals in scale-locked rows", async (t) => {
+    const song = emptySong(1);
+    song.version = 2;
+    song.patterns[0].triplets = [[{ step: 0, spanSteps: 4, slots: [
+      { type: "note", pitch: 61, velocity: 0.8 }, { type: "rest" }, { type: "note", pitch: 60, velocity: 0.8 },
+    ] }], [], []];
+    const ctrl = createChip1App({ initialSong: song, headlessAudio: true });
+    t.after(() => ctrl.dispose());
+    ctrl.state.scaleLock = true;
+    const rows = getChannelRows(ctrl.state);
+    assert.ok(rows.includes(61), "C#4 from the triplet gets a row");
+    assert.ok(!rows.includes(63), "unused accidentals stay hidden");
+  });
+
+  it("says where a song from another folder was saved", async (t) => {
+    const dir = tmpDir("chip1-save-elsewhere-");
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const outside = path.join(dir, "elsewhere", "test.chip.json");
+    fs.mkdirSync(path.dirname(outside));
+    fs.writeFileSync(outside, JSON.stringify(emptySong(1)));
+    const { song, revision } = loadSongFromFile(outside, { withRevision: true });
+    const saveDir = path.join(dir, "songs");
+    const ctrl = createChip1App({ initialSong: song, initialSongFile: revision, headlessAudio: true, saveDir });
+    t.after(() => ctrl.dispose());
+    await ctrl.initChip();
+    const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+    app.type("1");
+    app.press("ctrl+s");
+    assert.match(ctrl.state.statusText, /test\.chip\.json was not changed$/);
+    assert.ok(ctrl.state.statusText.includes(path.join("songs", "test.chip.json")));
+  });
+
+  it("opens a song file that starts with a UTF-8 byte order mark", (t) => {
+    const dir = tmpDir("chip1-bom-");
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const file = path.join(dir, "bom.chip.json");
+    fs.writeFileSync(file, "\uFEFF" + JSON.stringify(emptySong(1)));
+    assert.equal(loadSongFromFile(file).title, "Test");
   });
 });

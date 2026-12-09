@@ -38,6 +38,7 @@ import {
   saveSongToFile,
   type SongFileRevision,
   toggleNoteInPattern,
+  transposePitches,
   UndoStack,
 } from "../model/project.ts";
 import {
@@ -93,6 +94,7 @@ import {
   getChannelRows,
   isSongDirty,
   scrollPianoRoll,
+  displayPath,
   setStatus,
   syncCursorRowToPitch,
   type UnsavedAction,
@@ -281,21 +283,21 @@ function cycleChannelDuty(state: AppState): void {
 }
 
 function transposeActiveChannel(state: AppState, semitones: number): void {
-  if (state.activeChannel === 3) return;
+  const channel = state.activeChannel;
+  if (channel === 3) return;
   const pattern = getActivePattern(state);
-  const notes = pattern.notes[state.activeChannel];
-  const groups = tripletsIn(pattern, state.activeChannel);
-  if (!notes.length && !groups.length) return;
-  state.undo.push(state.song);
-  for (const n of notes) n.pitch = clamp(n.pitch + semitones, 24, 96);
-  for (const group of groups) for (const slot of group.slots) {
-    if (slot.type === "note") slot.pitch = clamp(slot.pitch + semitones, 0, 127);
+  if (!pattern.notes[channel].length && !tripletsIn(pattern, channel).length) return;
+  const before = cloneSong(state.song);
+  if (!transposePitches([pattern], [channel], semitones)) {
+    setStatus(state, state.messages.status.transposeOutOfRange, "warn");
+    return;
   }
+  state.undo.push(before);
   state.synth.setSong(state.song);
   state.penRefMidi = clamp(state.penRefMidi + semitones, 24, 96);
   setStatus(
     state,
-    `Transposed ${state.song.channels[state.activeChannel].name} ${semitones > 0 ? `+${semitones}` : semitones} st`,
+    `Transposed ${state.song.channels[channel].name} ${semitones > 0 ? `+${semitones}` : semitones} st`,
     "ok",
   );
 }
@@ -785,10 +787,14 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
   const saveCurrentSong = (): string | null => {
     const status = state.messages.status;
     try {
+      const opened = state.songFile?.filePath;
       const saved = saveSongToFile(state.song, config.saveDir, state.songFile);
       state.songFile = saved;
       state.savedSnapshot = JSON.stringify(state.song);
-      setStatus(state, status.saved(path.basename(saved.filePath)), "ok");
+      // Say so when the save went to a new file, so nobody expects the opened file to have changed.
+      setStatus(state, opened && opened !== saved.filePath
+        ? status.savedElsewhere(displayPath(saved.filePath), path.basename(opened))
+        : status.saved(displayPath(saved.filePath)), "ok");
       return saved.filePath;
     } catch (err) {
       setStatus(
@@ -934,16 +940,13 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
   };
 
   const transposeKey = (semitones: number): void => {
-    state.undo.push(state.song);
-    state.song.rootNote = ((state.song.rootNote + semitones) % 12 + 12) % 12;
-    for (const pat of state.song.patterns) {
-      for (const chId of [0, 1, 2] as const) {
-        for (const n of pat.notes[chId]) n.pitch = clamp(n.pitch + semitones, 24, 96);
-        for (const group of tripletsIn(pat, chId)) for (const slot of group.slots) {
-          if (slot.type === "note") slot.pitch = clamp(slot.pitch + semitones, 0, 127);
-        }
-      }
+    const before = cloneSong(state.song);
+    if (!transposePitches(state.song.patterns, [0, 1, 2], semitones)) {
+      setStatus(state, state.messages.status.transposeOutOfRange, "warn");
+      return;
     }
+    state.undo.push(before);
+    state.song.rootNote = ((state.song.rootNote + semitones) % 12 + 12) % 12;
     state.synth.setSong(state.song);
     state.penRefMidi = clamp(state.penRefMidi + semitones, 24, 96);
     if (state.activeChannel !== 3) {
@@ -1924,23 +1927,17 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     if (ch === "," || ch === "<" || ch === "." || ch === ">") {
       const delta = ch === "," || ch === "<" ? -1 : 1;
       const pitch = rows[state.cursorRow];
-      if (pitch !== undefined) {
-        const existing = findNoteAt(pattern.notes[state.activeChannel], state.cursorStep, pitch);
-        if (existing) {
-          state.undo.push(state.song);
-          const updated = adjustNoteLength(
-            pattern,
-            state.activeChannel,
-            state.cursorStep,
-            pitch,
-            delta,
-          );
-          if (updated) {
-            state.defaultNoteLen = updated.length;
-            setStatus(state, `Note length → ${updated.length} steps`, "info");
-            return true;
-          }
-        }
+      const note = pitch === undefined || state.activeChannel === 3 ? undefined
+        : findNoteAt(pattern.notes[state.activeChannel], state.cursorStep, pitch);
+      if (note) {
+        const before = cloneSong(state.song);
+        const length = note.length;
+        adjustNoteLength(pattern, state.activeChannel, note.step, note.pitch, delta);
+        // Record Undo only for a real change, so a key at the length limit keeps Redo intact.
+        if (note.length !== length) state.undo.push(before);
+        state.defaultNoteLen = Math.min(note.length, STEPS_PER_PATTERN);
+        setStatus(state, `Note length → ${note.length} steps`, "info");
+        return true;
       }
       state.defaultNoteLen = clamp(state.defaultNoteLen + delta, 1, 16);
       setStatus(state, `Default note length → ${state.defaultNoteLen} steps`, "info");

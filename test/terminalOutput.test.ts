@@ -87,3 +87,51 @@ describe("Terminal output sanitization", () => {
     assert.doesNotMatch(ctrl.state.statusText, /[\u0000-\u001f\u007f-\u009f]/);
   });
 });
+
+describe("CLI options", () => {
+  it("accepts --option=value, runs both exports, and refuses to overwrite a song", { skip: process.platform === "win32" }, (t) => {
+    const home = testHome(t);
+    const song = path.join(home, "song.chip.json");
+    fs.writeFileSync(song, JSON.stringify({ version: 1, title: "Mini", patterns: [{}], channels: [] }));
+    const wav = path.join(home, "mini.wav");
+    const score = path.join(home, "mini.html");
+    const both = cli(home, song, `--export-wav=${wav}`, "--export-score", score, "--no-audio");
+    assert.equal(both.status, 0, both.stderr);
+    assert.ok(fs.existsSync(wav) && fs.existsSync(score));
+    assert.match(both.stdout, /Exported Web Score "Mini"[\s\S]*Exported "Mini"/);
+
+    const before = fs.readFileSync(song);
+    for (const target of [song, path.join(home, "other.chip.json")]) {
+      const refused = cli(home, song, "--export-wav", target);
+      assert.equal(refused.status, 1);
+      assert.match(refused.stderr, /Not exporting over a song file/);
+    }
+    assert.deepEqual(fs.readFileSync(song), before);
+  });
+
+  it("rejects unknown options, missing values, and invalid choices without starting the editor", (t) => {
+    const home = testHome(t);
+    for (const [args, message] of [
+      [["--export-wav"], /argument missing/],
+      [["--frobnicate"], /Unknown option '--frobnicate'/],
+      [["--headless=yes"], /does not take an argument/],
+      [["--theme", "dark"], /--theme requires either paper or neon/],
+      [["--chip", "nope"], /--chip requires one of: nes,/],
+      [["--preset", "nope"], /--preset requires one of: overworld,/],
+      [["a.chip.json", "b.chip.json"], /Open one song file at a time/],
+    ] as const) {
+      const result = cli(home, ...args);
+      assert.equal(result.status, 1, args.join(" "));
+      assert.equal(result.stdout, "");
+      assert.match(result.stderr, message);
+    }
+  });
+
+  it("prints the reason for a bad song file without a stack trace", (t) => {
+    const home = testHome(t);
+    const result = cli(home, path.join(home, "missing.chip.json"));
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /^Invalid CHIP-1 song file: .*ENOENT/);
+    assert.doesNotMatch(result.stderr, /\n\s+at /);
+  });
+});

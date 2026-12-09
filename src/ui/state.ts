@@ -1,3 +1,5 @@
+import os from "node:os";
+import path from "node:path";
 import type { AudioEngine } from "../audio/engine.ts";
 import type { ChipSynth, PlayMode } from "../audio/synth.ts";
 import type { Locale, Messages } from "../i18n/index.ts";
@@ -104,6 +106,14 @@ export interface AppState {
   saveSong?: () => string | null;
 }
 
+/** A short path for the status bar: relative inside the working directory, otherwise with ~ for the home directory. */
+export function displayPath(filePath: string): string {
+  const relative = path.relative(process.cwd(), filePath);
+  if (relative && relative.split(path.sep)[0] !== ".." && !path.isAbsolute(relative)) return relative;
+  const home = os.homedir();
+  return filePath.startsWith(home + path.sep) ? "~" + filePath.slice(home.length) : filePath;
+}
+
 export function isSongDirty(state: AppState): boolean {
   return JSON.stringify(state.song) !== state.savedSnapshot;
 }
@@ -123,9 +133,14 @@ export function getChannelRows(state: AppState): number[] {
   const rows = getVisiblePitches(rootNote, scale, state.scaleLock, minMidi, maxMidi);
   if (!state.scaleLock || SCALE_MAP[scale].intervals.length !== 7) return rows;
 
-  // Reveal written accidentals in diatonic scales without opening unused pitch rows.
+  // Reveal written accidentals, including triplet slots, in diatonic scales without opening unused pitch rows.
+  const pattern = getActivePattern(state);
   const pitches = new Set(rows);
-  for (const { pitch } of getActivePattern(state).notes[state.activeChannel]) {
+  const written = [
+    ...pattern.notes[state.activeChannel],
+    ...tripletsIn(pattern, state.activeChannel).flatMap((group) => group.slots.filter((slot) => slot.type === "note")),
+  ];
+  for (const { pitch } of written) {
     if (pitch >= minMidi && pitch <= maxMidi) pitches.add(pitch);
   }
   return pitches.size === rows.length ? rows : [...pitches].sort((a, b) => b - a);
