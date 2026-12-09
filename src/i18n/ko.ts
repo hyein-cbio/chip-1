@@ -35,6 +35,9 @@ export const ko = {
     invalidPreset: (ids) => `--preset에는 다음 중 하나를 지정하세요: ${ids.join(", ")}`,
     exportOverSong: (target) => `곡 파일 위에는 내보내지 않습니다: ${target}`,
     sameExportTarget: (target) => `--export-score와 --export-wav에는 서로 다른 파일을 지정하세요: ${target}`,
+    requiresOption: (option, required) => `${option} 옵션은 ${required} 옵션과 함께 쓸 때만 적용됩니다.`,
+    presetWithSong: "--preset 옵션은 곡 파일을 열지 않을 때만 적용됩니다.",
+    notWithExport: (option) => `${option} 옵션은 --export-wav나 --export-score와 함께 쓸 수 없습니다.`,
     exportedScore: (title, chip, filePath, bars, kilobytes, audio) =>
       `웹 악보 내보내기 완료: "${title}" [${chip}] -> ${filePath} (${bars}마디, ${kilobytes} KB${audio ? ", 오디오 포함" : ""})`,
     exportedWav: (title, chip, filePath, seconds, kilobytes) =>
@@ -295,6 +298,8 @@ export const ko = {
     patternEditing: (id, name) => `${id} 편집: ${name}`,
     mmlUnchanged: "MML이 바뀌지 않아 마디를 그대로 두었습니다.",
     mmlApplied: (count, pattern, channel) => `MML 적용: ${pattern} ${channel} (${count}개 음)`,
+    mmlIgnored: (chars) => ` · 무시한 문자: ${chars}`,
+    mmlOverflow: " · 마디를 넘는 부분은 버렸습니다",
     keyChanged: (key) => `조성 → ${key}`,
     scaleChanged: (key) => `음계 → ${key}`,
     renamed: (title) => `곡 이름 변경: “${title}”`,

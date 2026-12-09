@@ -500,11 +500,18 @@ export function channelToMml(notes: readonly Note[], channelId: ChannelId, steps
   return tokens.join(" ");
 }
 
+/** What a parse had to leave out: unknown characters and music past the end of the bar. */
+export interface MmlIssues {
+  ignored: Set<string>;
+  overflow: boolean;
+}
+
 export function parseMmlToNotes(
   mml: string,
   channelId: ChannelId,
   steps = 16,
   defaultOctave = 5,
+  issues?: MmlIssues,
 ): Note[] {
   const input = mml.trim();
   if (/[{}]/.test(input)) throw new Error("MML does not support triplet notation.");
@@ -513,6 +520,7 @@ export function parseMmlToNotes(
   if (channelId === 3) {
     const keyToLane = new Map(DRUM_LANES.map((d) => [d.penKey.toLowerCase(), d.id]));
     const parts = input.split(/\s+/);
+    if (issues && parts.length > steps) issues.overflow = true;
     const out: Note[] = [];
     for (let s = 0; s < Math.min(steps, parts.length); s++) {
       const tok = parts[s].toLowerCase();
@@ -521,6 +529,8 @@ export function parseMmlToNotes(
         const lane = keyToLane.get(ch);
         if (lane !== undefined) {
           out.push({ step: s, pitch: lane, length: 1, velocity: s % 4 === 0 ? 0.96 : 0.82 });
+        } else if (ch) {
+          issues?.ignored.add(ch);
         }
       }
     }
@@ -575,7 +585,10 @@ export function parseMmlToNotes(
     }
 
     if (ch === "r" || ch === "0") {
-      if (step >= steps) break;
+      if (step >= steps) {
+        if (issues) issues.overflow = true;
+        break;
+      }
       i++;
       const m = /^(\d*)(\.?)/.exec(input.slice(i));
       let len = defaultLen;
@@ -617,7 +630,10 @@ export function parseMmlToNotes(
         step += extended - prev.length;
         prev.length = extended;
       } else {
-        if (step >= steps) break;
+        if (step >= steps || len > steps - step) {
+          if (issues) issues.overflow = true;
+          if (step >= steps) break;
+        }
         const clampedLen = Math.max(1, Math.min(len, steps - step));
         out.push({
           step,
@@ -630,6 +646,7 @@ export function parseMmlToNotes(
       tieNext = false;
       continue;
     }
+    issues?.ignored.add(input[i]);
     i++;
   }
 

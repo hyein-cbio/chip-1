@@ -532,6 +532,51 @@ describe("MML round trip", () => {
   });
 });
 
+describe("MML input problems", () => {
+  it("reports unknown characters and music past the bar instead of dropping them silently", () => {
+    const issues = () => ({ ignored: new Set<string>(), overflow: false });
+    const typo = issues();
+    assert.deepEqual(parseMmlToNotes("c d x e", 0, 16, 5, typo).map((n) => n.pitch), [72, 74, 76]);
+    assert.deepEqual(typo, { ignored: new Set(["x"]), overflow: false });
+    const long = issues();
+    assert.equal(parseMmlToNotes("c1 d1 e1", 0, 16, 5, long).length, 1);
+    assert.equal(long.overflow, true);
+    const clipped = issues();
+    parseMmlToNotes("c2. d4.", 0, 16, 5, clipped);
+    assert.equal(clipped.overflow, true, "a note cut at the barline counts");
+    const drums = issues();
+    parseMmlToNotes("k . z . s . . . . . . . . . . . h", 3, 16, 5, drums);
+    assert.deepEqual(drums, { ignored: new Set(["z"]), overflow: true });
+    const roundTrip = issues();
+    const bar = [{ step: 2, pitch: 61, length: 20, velocity: 0.8 }];
+    parseMmlToNotes(channelToMml(bar, 0, 16), 0, 16, 5, roundTrip);
+    assert.deepEqual(roundTrip, { ignored: new Set(), overflow: false }, "serialized bars, including ties past the bar, are clean");
+  });
+
+  it("warns in the status bar when an MML edit leaves something out", async (t) => {
+    const ctrl = createChip1App({ initialSong: createBlankSong(), headlessAudio: true });
+    t.after(() => ctrl.dispose());
+    await ctrl.initChip();
+    const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+    app.press("ctrl+m");
+    for (let i = 0; i < 20; i++) app.press("backspace");
+    app.type("c d x e1 g");
+    app.press("enter");
+    assert.equal(ctrl.state.statusKind, "warn");
+    assert.match(ctrl.state.statusText, / · ignored: x · music past the end of the bar was dropped$/);
+  });
+
+  it("does not record Undo when the song title is submitted unchanged", async (t) => {
+    const ctrl = createChip1App({ initialSong: createBlankSong(), headlessAudio: true });
+    t.after(() => ctrl.dispose());
+    await ctrl.initChip();
+    const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+    app.press("ctrl+n");
+    app.press("enter");
+    assert.equal(ctrl.state.undo.canUndo, false);
+  });
+});
+
 describe("Saving", () => {
   it("round-trips a loaded song whose indented JSON exceeds the file size limit", (t) => {
     const dir = tmpDir("chip1-save-large-roundtrip-");

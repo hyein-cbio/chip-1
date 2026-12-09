@@ -120,6 +120,11 @@ describe("CLI options", () => {
       [["--preset", "nope"], /--preset requires one of: overworld,/],
       [["a.chip.json", "b.chip.json"], /Open one song file at a time/],
       [["--export-score", "same.out", "--export-wav", "same.out"], /need different files/],
+      [["--theme", "neon"], /--theme only applies with --export-score/],
+      [["--no-audio", "--export-wav", "x.wav"], /--no-audio only applies with --export-score/],
+      [["song.chip.json", "--preset", "neon"], /--preset only applies when no song file is opened/],
+      [["--export-wav", "x.wav", "--headless"], /--headless does not apply to --export-wav/],
+      [["--export-wav", "x.wav", "--mcp-session", "abc"], /--mcp-session does not apply to --export-wav/],
     ] as const) {
       const result = cli(home, ...args);
       assert.equal(result.status, 1, args.join(" "));

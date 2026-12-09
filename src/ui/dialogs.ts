@@ -19,7 +19,7 @@ import {
 } from "tui";
 import { isLocale } from "../i18n/index.ts";
 import { labelNote, labelTriplet } from "../mcp/review.ts";
-import { parseMmlToNotes } from "../model/notation.ts";
+import { type MmlIssues, parseMmlToNotes } from "../model/notation.ts";
 import { SONG_PRESETS } from "../model/presets.ts";
 import { loadSongFromFile } from "../model/project.ts";
 import { MAX_TITLE_LENGTH, sanitizeText, stripUnsafeText } from "../model/songSchema.ts";
@@ -478,7 +478,8 @@ function drawMmlDialog(frame: Frame, state: AppState): void {
               }
               const pattern = getActivePattern(state);
               const defaultOct = state.activeChannel === 2 ? 3 : 5;
-              const notes = parseMmlToNotes(val, state.activeChannel, pattern.steps, defaultOct);
+              const issues: MmlIssues = { ignored: new Set(), overflow: false };
+              const notes = parseMmlToNotes(val, state.activeChannel, pattern.steps, defaultOct, issues);
               const previousVelocity = new Map(
                 pattern.notes[state.activeChannel].map((n) => [`${n.step}:${n.pitch}`, n.velocity]),
               );
@@ -495,8 +496,12 @@ function drawMmlDialog(frame: Frame, state: AppState): void {
               if (notes[0]) {
                 state.synth.triggerPreview(state.activeChannel, notes[0].pitch, notes[0].length);
               }
+              const status = state.messages.status;
               const channelName = state.song.channels[state.activeChannel].name;
-              setStatus(state, state.messages.status.mmlApplied(notes.length, pattern.id, channelName), "ok");
+              // Report what the parser left out instead of dropping a typo or the end of a long line silently.
+              const ignored = issues.ignored.size ? status.mmlIgnored([...issues.ignored].slice(0, 8).join(" ")) : "";
+              const notice = ignored + (issues.overflow ? status.mmlOverflow : "");
+              setStatus(state, status.mmlApplied(notes.length, pattern.id, channelName) + notice, notice ? "warn" : "ok");
               state.dialog = null;
             },
           },
@@ -701,7 +706,7 @@ function drawRenameDialog(frame: Frame, state: AppState): void {
             },
             onSubmit: (val) => {
               const trimmed = sanitizeText(val, "", MAX_TITLE_LENGTH);
-              if (trimmed) {
+              if (trimmed && trimmed !== state.song.title) {
                 state.undo.push(state.song);
                 state.song.title = trimmed;
                 setStatus(state, state.messages.status.renamed(trimmed), "ok");

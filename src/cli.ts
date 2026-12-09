@@ -66,6 +66,17 @@ export async function runEditorCli(args: string[]): Promise<void> {
   const [filePath] = positionals;
   const exportScorePath = values["export-score"];
   const exportWavPath = values["export-wav"];
+  const exporting = exportScorePath !== undefined || exportWavPath !== undefined;
+  // An option that would change nothing is a mistake to report, not to ignore.
+  const unused = [
+    [values.theme !== undefined && exportScorePath === undefined, m.requiresOption("--theme", "--export-score")],
+    [values["no-audio"] && exportScorePath === undefined, m.requiresOption("--no-audio", "--export-score")],
+    [values.preset !== undefined && filePath !== undefined, m.presetWithSong],
+    [values["mcp-session"] !== undefined && exporting, m.notWithExport("--mcp-session")],
+    [values.headless && exporting, m.notWithExport("--headless")],
+  ] as const;
+  const problem = unused.find(([applies]) => applies);
+  if (problem) return fail(problem[1]);
   if (exportScorePath !== undefined && exportWavPath !== undefined && sameFile(exportScorePath, exportWavPath)) {
     return fail(m.sameExportTarget(exportWavPath));
   }
@@ -106,7 +117,7 @@ export async function runEditorCli(args: string[]): Promise<void> {
     const res = await exportSongToWavWithChip(initialSong, { mode: "song", outputPath: exportWavPath });
     console.log(stripUnsafeText(m.exportedWav(initialSong.title, chipName, res.filePath, res.durationSec, Math.round(res.bytes / 1024))));
   }
-  if (exportScorePath !== undefined || exportWavPath !== undefined) return;
+  if (exporting) return;
 
   let app: EditorApp | null = null;
   const controller = createChip1App({
