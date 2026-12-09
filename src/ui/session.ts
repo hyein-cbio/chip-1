@@ -14,13 +14,13 @@ export interface EditorSessionOptions {
   shouldRecover?: (code: number) => boolean;
 }
 
-export function writeRecoveryCopy(controller: Chip1Controller): void {
+export function writeRecoveryCopy(controller: Chip1Controller, report = (message: string) => console.error(message)): void {
   const messages = getMessages(controller.state.locale).cli;
   try {
     const recovered = controller.saveRecovery();
-    if (recovered) console.error(stripUnsafeText(messages.recovered(recovered)));
+    if (recovered) report(stripUnsafeText(messages.recovered(recovered)));
   } catch (err) {
-    console.error(stripUnsafeText(messages.recoveryFailed(err instanceof Error ? err.message : String(err))));
+    report(stripUnsafeText(messages.recoveryFailed(err instanceof Error ? err.message : String(err))));
   }
 }
 
@@ -32,11 +32,11 @@ export async function runEditorSession(controller: Chip1Controller, options: Edi
   const { mcpSession, appOptions, started, shouldRecover = (code) => code !== 0 } = options;
   let closeMcp: (() => void) | undefined;
   let finished = false;
-  const finish = (recover: boolean): void => {
+  const finish = (recover: boolean, report?: (message: string) => void): void => {
     if (finished) return;
     finished = true;
     try {
-      if (recover) writeRecoveryCopy(controller);
+      if (recover) writeRecoveryCopy(controller, report);
     } finally {
       try {
         // Closing the server also removes its socket file.
@@ -46,10 +46,11 @@ export async function runEditorSession(controller: Chip1Controller, options: Edi
       }
     }
   };
-  // The monitor runs before tui's crash handler and keeps the default crash behaviour.
+  // The monitor runs before tui's crash handler and keeps the default crash behaviour. The terminal
+  // still shows the app then, so the recovery path is printed once tui has put the screen back.
   const onCrash = (): void => {
     try {
-      finish(true);
+      finish(true, (message) => process.once("exit", () => console.error(message)));
     } catch {}
   };
   process.on("uncaughtExceptionMonitor", onCrash);
