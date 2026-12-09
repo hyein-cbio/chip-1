@@ -38,8 +38,7 @@ export function flattenChannelNotes(song: Song, channelId: ChannelId): GlobalNot
   const out: GlobalNote[] = [];
   let offset = 0;
   for (const pat of song.patterns) {
-    const sorted = [...pat.notes[channelId]].sort((a, b) => a.step - b.step);
-    for (const n of sorted) {
+    for (const n of pat.notes[channelId]) {
       out.push({
         globalStep: offset + n.step,
         pitch: n.pitch,

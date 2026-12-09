@@ -6,6 +6,16 @@ import { flattenChannelEvents, flattenChannelNotes } from "../src/model/rhythmPa
 import { createChip1App } from "../src/ui/app.ts";
 import { findScoreNote } from "./scoreRibbon.ts";
 
+it("sorts the flattened timeline without reordering notes in the source pattern", () => {
+  const song = createBlankSong();
+  const early = { step: 2, pitch: 72, length: 1, velocity: 0.8 };
+  const late = { ...early, step: 8 };
+  song.patterns[0].notes[0] = [late, early];
+  song.patterns[1].notes[0] = [early];
+  assert.deepEqual(flattenChannelNotes(song, 0).map(note => note.globalStep), [2, 8, 18]);
+  assert.deepEqual(song.patterns[0].notes[0], [late, early]);
+});
+
 it("aligns note lengths, rests, accidentals, and octave arrows in the two-line score", (t) => {
   const song = createBlankSong();
   song.patterns[0].notes[0] = [
