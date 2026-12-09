@@ -64,6 +64,7 @@ export default {
   makers: [
     new MakerDMG(),
     { name: "@electron-forge/maker-squirrel", platforms: ["win32"], config: { name: "chip1" } },
-    { name: "@electron-forge/maker-deb", platforms: ["linux"] },
+    // Packager names the Linux executable after productName; the installer would look for the npm name.
+    { name: "@electron-forge/maker-deb", platforms: ["linux"], config: { options: { bin: "CHIP-1" } } },
   ],
 };
