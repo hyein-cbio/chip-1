@@ -48,6 +48,7 @@ export class AudioEngine {
   private headless: boolean;
   private clockStartMs = 0;
   private framesWritten = 0;
+  private audition: { pcm: Int16Array; offset: number; started: boolean; finish: (started: boolean) => void } | null = null;
   private backends?: readonly AudioBackendCandidate[];
 
   constructor(synth: ChipSynth, options: AudioEngineOptions = {}) {
@@ -183,6 +184,7 @@ export class AudioEngine {
   private fallbackToVisualClock(message: string): void {
     this.backend = "silent";
     this.statusMessage = message;
+    this.stopAudition();
     if (!this.running) return;
     if (this.pumpTimer) {
       clearTimeout(this.pumpTimer);
@@ -211,7 +213,18 @@ export class AudioEngine {
     let blocksSent = 0;
 
     while (this.framesWritten + this.blockFrames <= desiredFrames && blocksSent < 4) {
-      this.synth.renderBlock(this.pcm, this.blockFrames);
+      if (this.audition && this.synth.getPlaybackState().playing) this.stopAudition();
+      const queued = this.audition;
+      const clip = queued && queued.offset < queued.pcm.length ? queued : null;
+      const first = clip?.offset === 0;
+      if (clip) {
+        const part = clip.pcm.subarray(clip.offset, clip.offset + this.pcm.length);
+        this.pcm.set(part);
+        this.pcm.fill(0, part.length);
+        clip.offset += part.length;
+      } else {
+        this.synth.renderBlock(this.pcm, this.blockFrames);
+      }
       this.framesWritten += this.blockFrames;
       blocksSent++;
 
@@ -220,10 +233,19 @@ export class AudioEngine {
 
       let ok = true;
       try {
-        ok = this.child.stdin.write(copy);
+        const proc = this.child;
+        ok = first && clip ? proc.stdin.write(copy, (err) => {
+          if (clip !== this.audition) return;
+          if (err || proc !== this.child || !this.canAudition()) { this.stopAudition(); return; }
+          clip.started = true;
+          clip.finish(true);
+          if (clip.offset >= clip.pcm.length) this.stopAudition();
+        }) : proc.stdin.write(copy);
       } catch {
+        this.stopAudition();
         return;
       }
+      if (clip?.started && clip.offset >= clip.pcm.length) this.stopAudition();
 
       if (!ok) {
         const proc = this.child;
@@ -271,7 +293,34 @@ export class AudioEngine {
     this.synth.renderBlock(tmp, frames);
   }
 
+  public canAudition(): boolean {
+    return this.running && this.child !== null && !this.child.killed && !this.child.stdin.destroyed &&
+      !this.synth.getPlaybackState().playing;
+  }
+
+  public async queueAudition(pcm: Int16Array, signal: AbortSignal): Promise<boolean> {
+    if (!this.canAudition() || signal.aborted || pcm.length === 0) return false;
+    this.stopAudition();
+    const startup = AbortSignal.any([signal, AbortSignal.timeout(5_000)]);
+    return new Promise(resolve => {
+      const cancel = () => this.stopAudition();
+      const finish = (started: boolean) => {
+        startup.removeEventListener("abort", cancel);
+        resolve(started);
+      };
+      this.audition = { pcm, offset: 0, started: false, finish };
+      startup.addEventListener("abort", cancel, { once: true });
+    });
+  }
+
+  public stopAudition(): void {
+    const clip = this.audition;
+    this.audition = null;
+    if (clip && !clip.started) clip.finish(false);
+  }
+
   public dispose(): void {
+    this.stopAudition();
     this.running = false;
     if (this.pumpTimer) {
       clearTimeout(this.pumpTimer);

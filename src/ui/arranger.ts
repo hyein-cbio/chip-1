@@ -2,18 +2,9 @@ import { drawBox, type Frame, paint, type Rect, text, widthOf } from "tui";
 import { deletePatternFromSong } from "../model/project.ts";
 import { findGlobalEventIndex } from "../model/rhythmPass.ts";
 import { createEmptyPattern, MAX_ORDER_LENGTH, MAX_PATTERNS, STEPS_PER_PATTERN } from "../model/types.ts";
+import { selectPattern, togglePlayMode } from "./actions.ts";
 import { setStatus, type AppState } from "./state.ts";
 import { COLORS } from "./theme.ts";
-
-function selectPattern(state: AppState, index: number): void {
-  state.activePattern = index;
-  state.patternPageAnchor = null;
-  state.rhythmRestAnchor = null;
-  state.synth.setActivePattern(index);
-  state.cursorStep = 0;
-  state.lastWrittenStep = null;
-  state.penRelation = "auto";
-}
 
 export function addPattern(state: AppState): void {
   const index = state.song.patterns.length;
@@ -227,10 +218,8 @@ export function drawArranger(frame: Frame, rect: Rect, state: AppState): void {
 
   const orderY = inner.y;
   let x = button(inner.x, orderY, state.playMode === "song" ? "[SONG]" : "[PAT ]", COLORS.accentCyan, () => {
-    state.playMode = state.playMode === "song" ? "pattern" : "song";
-    state.synth.setPlayMode(state.playMode);
+    togglePlayMode(state);
     state.orderPageAnchor = null;
-    setStatus(state, state.playMode === "song" ? "Song Mode (plays full order)" : "Pattern Loop Mode", "info");
   });
   text(frame, x, orderY, "ORDER:", { fg: COLORS.textDim, bg: COLORS.bgPanel });
   x = button(x + 7, orderY, "[+]", COLORS.accentGreen, () => appendOrderPattern(state));

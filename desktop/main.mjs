@@ -6,6 +6,8 @@ import { getMessages } from "../dist/i18n/index.js";
 
 const here = import.meta.dirname;
 const entry = "chip1://renderer/index.html";
+// This opt-in comes from the host launch arguments, never renderer IPC.
+const mcpSession = process.argv.find(arg => arg.startsWith("--mcp-session="))?.slice("--mcp-session=".length);
 const assets = new Map([
   ["/index.html", "text/html; charset=utf-8"],
   ["/renderer.js", "text/javascript; charset=utf-8"],
@@ -85,6 +87,7 @@ function openEditor() {
         ...latestSize,
         saveDir: path.join(dataDir, "songs"),
         exportDir: path.join(dataDir, "exports"),
+        mcpSession,
         audioPath: path.join(app.isPackaged ? process.resourcesPath : path.join(here, "..", "desktop-build"), "chip1-audio"),
       });
       if (rendererGone) editor.postMessage({ type: "host-lost" });

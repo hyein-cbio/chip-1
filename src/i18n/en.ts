@@ -1,3 +1,5 @@
+import { CHIP_ENGINES } from "../model/types.ts";
+
 export const en = {
   desktop: {
     stopped: "The CHIP-1 editor stopped unexpectedly. See the application logs for details.",
@@ -11,14 +13,42 @@ Usage:
 Options:
   --lang <en|ko>         Interface language (default: en)
   --preset <id>          Start with preset: overworld | lullaby | neon | boss | c64 | blank
-  --chip <id>            Override sound chip: nes | gameboy | ym2413 | sid | ym2612 | dsp
+  --chip <id>            Override sound engine (see IDs below)
   --export-wav <path>    Render song through its real sound chip to .wav and exit
   --export-score <path>  Export interactive VexFlow Web Score (.html) and exit
   --theme <paper|neon>   Default theme for --export-score (default: paper)
   --no-audio             Omit embedded chip WAV audio in --export-score
   --headless             Run without system audio output (visual-only)
-  -h, --help             Show this help message`,
+  --mcp-session <name>   Enable local editing tools for this named session (macOS/Linux)
+  mcp --session <name>   Run the MCP stdio bridge for an open editor session
+  -h, --help             Show this help message
+
+Sound engine IDs: ${CHIP_ENGINES.map(({ id }) => id).join(", ")}`,
     invalidLanguage: "--lang requires either en or ko.",
+    invalidMcpSession: "An MCP session name needs 1–32 letters, digits, underscores or hyphens.",
+    mcpBridgeUsage: "Usage: chip-1 mcp --session <name>",
+  },
+  mcp: {
+    title: "MCP edit review",
+    review: (scope: string) => "Review proposed edit · " + scope,
+    undoPrompt: "Undo the most recent MCP edit?",
+    cancel: "Decline",
+    apply: "Apply without saving",
+    undo: "Undo without saving",
+    hint: "Tab: choices / bars / details · Enter select · Esc decline",
+    orderBefore: "ORDER before",
+    orderAfter: "ORDER after",
+    bar: (bar: number) => "Bar " + bar,
+    barSummary: (bar: number, count: number) => "Bar " + bar + " · " + count + (count === 1 ? " note change" : " note changes"),
+    patternUses: (before: string, after: string) => "Pattern used in bars: " + before + " → " + after,
+    applied: "MCP edit applied · Ctrl+Z to undo",
+    auditioning: "Playing MCP preview · Space starts normal playback",
+  },
+  chipPicker: {
+    title: "HARDWARE SOUND CHIP / DSP",
+    heading: "Switch the sound engine without changing the score.",
+    hint: "↑/↓ Navigate · Enter Select · Esc Cancel",
+    failed: (chip: string, detail: string) => `Chip init failed (${detail}); still using ${chip}.`,
   },
   language: {
     title: "Language",
@@ -92,7 +122,7 @@ Options:
     language: "Change the interface language",
     grid: "Switch between Pitch and piano-roll Grid modes",
     channel: "Select a channel (Lead/Harm/Bass/Drums)",
-    chip: "Choose a sound chip (NES/GB/FM/SID)",
+    chip: "Choose a sound engine",
     patch: "Change patch; Ctrl+D changes pulse duty",
     muteSolo: "Mute / solo a channel",
     transpose: "Transpose the key by one semitone",
@@ -114,6 +144,14 @@ Options:
     hint: "Esc Close · ↑/↓ Scroll",
   },
   status: {
+    tempoChanged: (bpm: number) => `Tempo: ${bpm} BPM`,
+    channelMute: (name: string, muted: boolean) => `${name} ${muted ? "muted" : "unmuted"}`,
+    channelSolo: (name: string, solo: boolean) => `${name} solo ${solo ? "ON" : "OFF"}`,
+    playbackPaused: "Paused",
+    playbackStarted: (pattern: string | null, bpm: number, chip: string) => `Playing ${pattern ?? "Song"} (${bpm} BPM · ${chip})`,
+    playModeChanged: (song: boolean): string => song ? "Song Mode (full arrangement)" : "Pattern Loop Mode",
+    patternSelected: (id: string, name: string, fromStart: boolean) => `Pattern ${id}: ${name}${fromStart ? " (step 1 ready)" : ""}`,
+    scaleLockChanged: (locked: boolean): string => locked ? "Scale Lock ON" : "Chromatic view",
     pitchReady: "✎ Pitch mode: 1–7 Notes · 0 Rest · B Rhythm",
     repitchReady: (index: number, total: number, pitch: string) =>
       `↻ Pitch Only #${index}/${total} (${pitch}) · 1–7 to replace`,

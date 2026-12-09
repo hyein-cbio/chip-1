@@ -1,7 +1,8 @@
 import { drawBox, drawMeter, type Frame, paint, type Rect, text } from "tui";
 import { CHIP_ENGINE_MAP, type ChannelId } from "../model/types.ts";
+import { selectChannel, toggleChannelMix } from "./actions.ts";
 import { drawOscilloscope } from "./oscilloscope.ts";
-import { focusChannelRegister, setStatus, type AppState } from "./state.ts";
+import { setStatus, type AppState } from "./state.ts";
 import { COLORS } from "./theme.ts";
 
 export function drawSidebar(frame: Frame, rect: Rect, state: AppState): void {
@@ -62,12 +63,7 @@ export function drawSidebar(frame: Frame, rect: Rect, state: AppState): void {
 
     state.hitRegions.push({
       rect: { x: inner.x, y, columns: inner.columns, rows: 1 },
-      onClick: () => {
-        state.activeChannel = chId;
-        state.lastWrittenStep = null;
-        focusChannelRegister(state);
-        setStatus(state, `CH${chId + 1} ${ch.name} (${patch})`, "info");
-      },
+      onClick: () => selectChannel(state, chId),
     });
 
     const btnWidth = 8;
@@ -82,11 +78,7 @@ export function drawSidebar(frame: Frame, rect: Rect, state: AppState): void {
 
     state.hitRegions.push({
       rect: { x: inner.x, y: y + 1, columns: meterCols + 2, rows: 1 },
-      onClick: () => {
-        state.activeChannel = chId;
-        state.lastWrittenStep = null;
-        focusChannelRegister(state);
-      },
+      onClick: () => selectChannel(state, chId),
     });
 
     const muteX = inner.x + inner.columns - 7;
@@ -103,10 +95,7 @@ export function drawSidebar(frame: Frame, rect: Rect, state: AppState): void {
     );
     state.hitRegions.push({
       rect: { x: muteX, y: y + 1, columns: 3, rows: 1 },
-      onClick: () => {
-        ch.muted = !ch.muted;
-        setStatus(state, `${ch.name} ${ch.muted ? "muted" : "unmuted"}`, "info");
-      },
+      onClick: () => toggleChannelMix(state, chId, "muted"),
     });
 
     text(
@@ -120,10 +109,7 @@ export function drawSidebar(frame: Frame, rect: Rect, state: AppState): void {
     );
     state.hitRegions.push({
       rect: { x: soloX, y: y + 1, columns: 3, rows: 1 },
-      onClick: () => {
-        ch.solo = !ch.solo;
-        setStatus(state, `${ch.name} solo ${ch.solo ? "ON" : "OFF"}`, "info");
-      },
+      onClick: () => toggleChannelMix(state, chId, "solo"),
     });
 
     y += 2;

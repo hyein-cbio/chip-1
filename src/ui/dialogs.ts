@@ -1,6 +1,7 @@
 import path from "node:path";
 import { center, Dialog, type Frame, Input, inset, Listbox, paint, ScrollArea, split, text, truncate, widthOf, wrap } from "tui";
 import { isLocale } from "../i18n/index.ts";
+import { labelNote } from "../mcp/review.ts";
 import { parseMmlToNotes } from "../model/notation.ts";
 import { SONG_PRESETS } from "../model/presets.ts";
 import { loadSongFromFile } from "../model/project.ts";
@@ -42,7 +43,71 @@ export function drawActiveDialog(frame: Frame, state: AppState): void {
     case "patternEdit":
       drawPatternEditDialog(frame, state);
       break;
+    case "mcpReview":
+      drawMcpReviewDialog(frame, state);
+      break;
   }
+}
+
+function drawMcpReviewDialog(frame: Frame, state: AppState): void {
+  const review = state.mcpReview;
+  if (!review) return;
+  const m = state.messages.mcp;
+  const committing = review.kind === "commit";
+  const bars = review.bars ?? [];
+  const selected = bars.find(entry => entry.bar === review.expandedBar);
+  const details = [...review.lines];
+  if (review.order) {
+    const orderText = (entries: typeof review.order.before) => entries.map(entry => `P${entry.patternSlot}`).join(" ");
+    details.push(`${m.orderBefore}: ${orderText(review.order.before)}`, `${m.orderAfter}: ${orderText(review.order.after)}`);
+  }
+  if (selected) {
+    const before = selected.before ? `P${selected.before.patternSlot}` : "—";
+    const after = selected.after ? `P${selected.after.patternSlot}` : "—";
+    details.push(`${m.bar(selected.bar)}: ${before} → ${after}`);
+    if (selected.beforeOccurrences.length > 1 || selected.afterOccurrences.length > 1) {
+      details.push(m.patternUses(selected.beforeOccurrences.join(", ") || "—", selected.afterOccurrences.join(", ") || "—"));
+    }
+    for (const lane of selected.lanes) {
+      for (const change of lane.notes) details.push(`${lane.track}: ${labelNote(lane.track, change.before)} → ${labelNote(lane.track, change.after)}`);
+    }
+  }
+  details.push(...review.warnings.map(line => `⚠ ${line}`));
+  const width = Math.max(1, Math.min(88, frame.rect.columns - 2));
+  const height = Math.max(1, Math.min(frame.rect.rows, bars.length ? 24 : 7 + details.length));
+  const selectorRows = Math.min(bars.length, height >= 12 ? 4 : Math.max(0, height - 8));
+  const aw = frame.cells.ambiguousWidth;
+  Dialog.Root(frame, {
+    id: "mcp-review", open: true,
+    title: ` ${truncate(m.title, Math.max(0, width - 4), "…", aw)} `,
+    onOpenChange: (open) => { if (!open) review.finish(false); },
+  }, dlg => {
+    Dialog.Content(dlg, center(frame.rect, width, height), content => {
+      paint(frame, content.rect, { bg: COLORS.bgPanel });
+      const [header, selector, body, buttons, footer] = split(inset(content.rect, [0, 1]), "rows", [1, selectorRows, -1, 2, 1]);
+      const heading = committing ? m.review(review.scope) : m.undoPrompt;
+      text(frame, header.x, header.y, truncate(heading, header.columns, "…", aw), { fg: COLORS.accentGold }, header);
+      // Register the choices first so keyboard focus starts on Decline, not the scroll pane.
+      Listbox.Root(frame, {
+        id: "mcp-review-choice", defaultHighlighted: "cancel",
+        items: [{ value: "cancel", label: m.cancel }, { value: "apply", label: committing ? m.apply : m.undo }],
+        onValueChange: (choice) => review.finish(choice === "apply"),
+      }, lb => Listbox.Content(lb, buttons));
+      if (selector.rows > 0) {
+        Listbox.Root(frame, {
+          id: "mcp-review-bars", value: "",
+          items: bars.map(bar => ({ value: String(bar.bar),
+            label: `${review.expandedBar === bar.bar ? "▾" : "▸"} ${m.barSummary(bar.bar, bar.noteCount)}` })),
+          onValueChange: (value) => { review.expandedBar = review.expandedBar === Number(value) ? null : Number(value); },
+        }, lb => Listbox.Content(lb, selector));
+      }
+      if (body.rows > 0 && details.length) {
+        const lines = details.flatMap(line => wrap(line, body.columns, aw));
+        ScrollArea.Root(frame, { id: `mcp-review-detail-${review.expandedBar ?? "order"}`, lines }, scroll => ScrollArea.Viewport(scroll, body));
+      }
+      text(frame, footer.x, footer.y, truncate(m.hint, footer.columns, "…", aw), { fg: COLORS.textMuted }, footer);
+    });
+  });
 }
 
 function drawPatternEditDialog(frame: Frame, state: AppState): void {
@@ -239,21 +304,23 @@ function drawUnsavedDialog(frame: Frame, state: AppState): void {
 }
 
 function drawChipDialog(frame: Frame, state: AppState): void {
+  const m = state.messages.chipPicker;
   const items = CHIP_ENGINES.map((c) => ({
     value: c.id,
-    label: `${c.name.padEnd(23)} · ${c.vibe}`,
+    label: `${c.name} · ${c.vibe}`,
   }));
 
-  const modalW = Math.min(82, Math.max(52, frame.rect.columns - 4));
-  const modalH = Math.min(items.length + 7, Math.max(12, frame.rect.rows - 4));
+  const modalW = Math.max(1, Math.min(88, frame.rect.columns - 4));
+  const modalH = Math.min(items.length + 4, frame.rect.rows);
   const modalRect = center(frame.rect, modalW, modalH);
+  const ambiguousWidth = frame.cells.ambiguousWidth;
 
   Dialog.Root(
     frame,
     {
       id: "chip-dialog",
       open: true,
-      title: " ◆ HARDWARE SOUND CHIP EMULATOR (tetorica-fm2612 WASM) ",
+      title: ` ${truncate(m.title, Math.max(0, modalW - 4), "…", ambiguousWidth)} `,
       onOpenChange: (open) => {
         if (!open) state.dialog = null;
       },
@@ -268,7 +335,7 @@ function drawChipDialog(frame: Frame, state: AppState): void {
           frame,
           header.x,
           header.y,
-          "Switch real emulated 8-bit/16-bit silicon live while composing or playing:",
+          truncate(m.heading, header.columns, "…", ambiguousWidth),
           { fg: COLORS.textDim, bg: COLORS.bgPanel },
           header,
         );
@@ -279,6 +346,7 @@ function drawChipDialog(frame: Frame, state: AppState): void {
             id: "chip-listbox",
             items,
             value: state.song.chip,
+            defaultHighlighted: state.song.chip,
             onValueChange: (val) => {
               state.selectChip?.(val as ChipEngineId);
               state.dialog = null;
@@ -293,7 +361,7 @@ function drawChipDialog(frame: Frame, state: AppState): void {
           frame,
           footer.x,
           footer.y,
-          "↑/↓ Select Chip   Enter Hot-Swap Silicon   Esc Cancel",
+          truncate(m.hint, footer.columns, "…", ambiguousWidth),
           { fg: COLORS.textMuted, bg: COLORS.bgPanel },
           footer,
         );

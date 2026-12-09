@@ -17,7 +17,8 @@
     "native/chip1-audio.c",
     "README.md",
     "README.ko.md",
-    "LICENSE"
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
     "start": "node src/index.ts",
@@ -32,9 +33,11 @@
     "prepack": "npm run build"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "2.5.0",
     "tetorica-fm2612": "^0.2.49",
     "tui": "^0.2.1",
-    "vexflow": "^5.11.0"
+    "vexflow": "^5.11.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@electron-forge/cli": "^8.0.1",

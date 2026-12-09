@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
   type AppOptions,
@@ -16,6 +17,7 @@ import { ChipSynth } from "../audio/synth.ts";
 import { exportSongToWavWithChip } from "../audio/wav.ts";
 import { exportSongToWebScore } from "../export/webScore.ts";
 import { DEFAULT_LOCALE, getMessages, type Locale } from "../i18n/index.ts";
+import type { EditorMcpHooks } from "../mcp/editor.ts";
 import { generateChannelRiff } from "../model/generator.ts";
 import {
   channelToMml,
@@ -67,6 +69,7 @@ import {
   type Song,
   STEPS_PER_PATTERN,
 } from "../model/types.ts";
+import { changeTempo, selectChannel, selectPattern, toggleChannelMix, togglePlayback, togglePlayMode, toggleScaleLock } from "./actions.ts";
 import { addPattern, appendOrderPattern, drawArranger, duplicatePreviousPattern, jumpToOrderSlot, removeOrderSlot } from "./arranger.ts";
 import { drawActiveDialog } from "./dialogs.ts";
 import { drawPianoRoll, handlePianoNoteDrag } from "./pianoRoll.ts";
@@ -114,6 +117,7 @@ export interface Chip1Controller {
   dispose: () => void;
   isDirty: () => boolean;
   saveRecovery: () => string | null;
+  mcp: EditorMcpHooks;
 }
 
 const DRUM_PEN_KEY_MAP: Record<string, number> = Object.fromEntries(
@@ -121,6 +125,7 @@ const DRUM_PEN_KEY_MAP: Record<string, number> = Object.fromEntries(
 );
 
 const DURATION_BY_KEY = new Map(DURATION_OPTIONS.map((d) => [d.key, d]));
+const CHANNEL_KEYS = ["f1", "f2", "f3", "f4"];
 
 function drawTopBar(
   frame: Frame,
@@ -172,15 +177,7 @@ function drawTopBar(
     });
     state.hitRegions.push({
       rect: { x, y, columns: playLabel.length, rows: 1 },
-      onClick: () => {
-        if (state.synth.getPlaybackState().playing) {
-          state.synth.stop(false);
-          setStatus(state, "Paused", "info");
-        } else {
-          state.synth.start(false);
-          setStatus(state, `Playing "${state.song.title}"`, "ok");
-        }
-      },
+      onClick: () => togglePlayback(state),
     });
     x += playLabel.length + 1;
   }
@@ -207,25 +204,15 @@ function drawTopBar(
     text(frame, x, y, bpmStr, { fg: COLORS.accentGold, bg: COLORS.bgHeader, bold: true });
     x += bpmStr.length + 1;
 
-    text(frame, x, y, "[-]", { fg: COLORS.textMain, bg: COLORS.bgSelected });
-    state.hitRegions.push({
-      rect: { x, y, columns: 3, rows: 1 },
-      onClick: () => {
-        state.song.bpm = clamp(state.song.bpm - 4, 60, 240);
-        setStatus(state, `Tempo: ${state.song.bpm} BPM`, "info");
-      },
-    });
-    x += 3;
-
-    text(frame, x, y, "[+]", { fg: COLORS.textMain, bg: COLORS.bgSelected });
-    state.hitRegions.push({
-      rect: { x, y, columns: 3, rows: 1 },
-      onClick: () => {
-        state.song.bpm = clamp(state.song.bpm + 4, 60, 240);
-        setStatus(state, `Tempo: ${state.song.bpm} BPM`, "info");
-      },
-    });
-    x += 5;
+    for (const [label, direction] of [["[-]", -1], ["[+]", 1]] as const) {
+      text(frame, x, y, label, { fg: COLORS.textMain, bg: COLORS.bgSelected });
+      state.hitRegions.push({
+        rect: { x, y, columns: label.length, rows: 1 },
+        onClick: () => changeTempo(state, direction),
+      });
+      x += label.length;
+    }
+    x += 2;
   }
 
   const keyStr = `KEY:${keyScaleLabel(state.song.rootNote, state.song.scale)}`;
@@ -265,15 +252,7 @@ function drawTopBar(
     });
     state.hitRegions.push({
       rect: { x, y, columns: lockStr.length, rows: 1 },
-      onClick: () => {
-        state.scaleLock = !state.scaleLock;
-        focusChannelRegister(state);
-        setStatus(
-          state,
-          state.scaleLock ? "Scale Lock ON" : "Chromatic view (all 12 semitones)",
-          "info",
-        );
-      },
+      onClick: () => toggleScaleLock(state),
     });
     x += lockStr.length + 1;
   }
@@ -741,6 +720,7 @@ function writePenDrumHit(state: AppState, lane: number, stackOnSameStep: boolean
 export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
   const initialSong = config.initialSong ?? createOverworldQuest();
   const synth = new ChipSynth(initialSong);
+  let documentId = randomUUID();
   let frameRef: Frame | null = null;
 
   const audio = new AudioEngine(synth, {
@@ -797,6 +777,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     savedSnapshot: JSON.stringify(initialSong),
     pendingAction: null,
     pendingPatternEdit: null,
+    mcpReview: null,
     penCapacityAt: null,
     statusText: getMessages(locale).status.pitchReady,
     statusKind: "info",
@@ -811,7 +792,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     void synth
       .setChipEngine(id)
       .then((loaded) => {
-        if (announce) {
+        if (announce && loaded === id && state.song.chip === id) {
           const loadedInfo = CHIP_ENGINE_MAP[loaded] ?? CHIP_ENGINE_MAP.dsp;
           setStatus(state, `Sound Chip → ${loadedInfo.name} (${loadedInfo.core})`, "ok");
         }
@@ -820,7 +801,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       .catch((err) => {
         setStatus(
           state,
-          `Chip init failed (${err instanceof Error ? err.message : String(err)}), using DSP`,
+          state.messages.chipPicker.failed(chipEngineInfo(synth.activeChipId).name, err instanceof Error ? err.message : String(err)),
           "warn",
         );
         frameRef?.redraw();
@@ -904,6 +885,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
   };
 
   const requestQuit = (): void => {
+    state.mcpReview?.finish(false);
     guardUnsaved("quit", () => state.onQuit?.());
     frameRef?.redraw();
   };
@@ -911,6 +893,8 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
   const openSong = (song: Song, revision: SongFileRevision | null): void => {
     guardUnsaved("open", () => {
       // History belongs to the document, not to the next file opened in the editor.
+      documentId = randomUUID();
+      audio.stopAudition();
       state.undo.clear();
       state.song = song;
       state.songFile = revision;
@@ -1100,6 +1084,11 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       const events = flattenChannelEvents(state.song, channel);
       const index = scoreEventIndex(events, step, isRest);
       if (index >= 0 && focusRhythmNote(index, false, state.activePattern * STEPS_PER_PATTERN)) {
+        if (!isRest) {
+          const pattern = getActivePattern(state);
+          const note = pattern.notes[channel].find(candidate => candidate.step === state.cursorStep);
+          if (note) state.scoreSelection = { pattern, channel, note };
+        }
         announceRhythmSelection(events);
       }
       return;
@@ -1274,19 +1263,6 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     drawActiveDialog(frame, state);
   };
 
-  const selectChannel = (chId: ChannelId): void => {
-    state.activeChannel = chId;
-    state.lastWrittenStep = null;
-    state.penRelation = "auto";
-    state.rhythmRestAnchor = null;
-    if (chId === 3 && state.inputMode === "rhythm") {
-      state.inputMode = "pen";
-    }
-    focusChannelRegister(state);
-    const cur = state.song.channels[chId];
-    setStatus(state, `CH${chId + 1} ${cur.name} (${state.synth.describeChannelPatch(chId)})`, "info");
-  };
-
   const doRiffGenerate = (): void => {
     const pattern = getActivePattern(state);
     state.undo.push(state.song);
@@ -1310,9 +1286,14 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     announcePitchRelation(state);
   };
 
-  const keys = (key: Key, frame: Frame): boolean => {
+  const keys = (key: Key): boolean => {
+    if (state.mcpReview) {
+      // Dialog controls are handled by TUI before the app key handler. Block fall-through.
+      if (key.name === "escape" || matchesShortcut(key, "ctrl+c")) state.mcpReview.finish(false);
+      return true;
+    }
     const hadDrag = state.noteDrag !== null;
-    const handled = handleKey(key, frame);
+    const handled = handleKey(key);
     if (state.repitch) currentRepitch(state);
     if (state.scoreSelection && !scoreSelectionIsCurrent()) state.scoreSelection = null;
     if (state.rhythmRestAnchor && currentRhythmRestAnchor() === undefined) state.rhythmRestAnchor = null;
@@ -1323,7 +1304,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     return handled || (hadDrag && state.noteDrag === null);
   };
 
-  const handleKey = (key: Key, _frame: Frame): boolean => {
+  const handleKey = (key: Key): boolean => {
     // 1. Mouse events
     if (key.name === "mouse" && key.mouse) {
       const m = key.mouse;
@@ -1425,20 +1406,12 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       return true;
     }
     if (matchesShortcut(key, "ctrl+l")) {
-      state.scaleLock = !state.scaleLock;
-      focusChannelRegister(state);
-      setStatus(state, state.scaleLock ? "Scale Lock ON" : "Chromatic view", "info");
+      toggleScaleLock(state);
       return true;
     }
     if (matchesShortcut(key, "ctrl+p")) {
-      state.playMode = state.playMode === "song" ? "pattern" : "song";
-      state.synth.setPlayMode(state.playMode);
+      togglePlayMode(state);
       state.orderPageAnchor = null;
-      setStatus(
-        state,
-        state.playMode === "song" ? "Song Mode (full arrangement)" : "Pattern Loop Mode",
-        "info",
-      );
       return true;
     }
     if (matchesShortcut(key, "ctrl+a")) {
@@ -1483,26 +1456,15 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       state.dialog = "language";
       return true;
     }
-    if (key.name === "f1") {
-      selectChannel(0);
-      return true;
-    }
-    if (key.name === "f2") {
-      selectChannel(1);
-      return true;
-    }
-    if (key.name === "f3") {
-      selectChannel(2);
-      return true;
-    }
-    if (key.name === "f4") {
-      selectChannel(3);
+    const channel = CHANNEL_KEYS.indexOf(key.name);
+    if (channel >= 0) {
+      selectChannel(state, channel as ChannelId);
       return true;
     }
 
     if (key.name === "tab") {
       const delta = key.shift ? 3 : 1;
-      selectChannel(((state.activeChannel + delta) % 4) as ChannelId);
+      selectChannel(state, ((state.activeChannel + delta) % 4) as ChannelId);
       return true;
     }
 
@@ -1680,17 +1642,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
 
     // 4. Universal single-char keys
     if (ch === " ") {
-      if (state.synth.getPlaybackState().playing) {
-        state.synth.stop(false);
-        setStatus(state, "Paused", "info");
-      } else {
-        state.synth.start(false);
-        setStatus(
-          state,
-          `Playing ${state.playMode === "song" ? "Song" : getActivePattern(state).id} (${state.song.bpm} BPM · ${chipEngineInfo(state.song.chip).shortName})`,
-          "ok",
-        );
-      }
+      togglePlayback(state);
       return true;
     }
 
@@ -1715,37 +1667,26 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       return true;
     }
 
-    if (ch === "[" && !key.alt) {
-      state.activePattern =
-        (state.activePattern - 1 + state.song.patterns.length) % state.song.patterns.length;
-      state.patternPageAnchor = null;
-      state.synth.setActivePattern(state.activePattern);
-      state.lastWrittenStep = null;
-      state.penRelation = "auto";
-      const p = getActivePattern(state);
-      setStatus(state, `Pattern ${p.id}: ${p.name}`, "info");
-      return true;
-    }
-    if (ch === "]" && !key.alt) {
-      state.activePattern = (state.activePattern + 1) % state.song.patterns.length;
-      state.patternPageAnchor = null;
-      state.synth.setActivePattern(state.activePattern);
-      state.cursorStep = 0;
-      state.lastWrittenStep = null;
-      state.penRelation = "auto";
-      const p = getActivePattern(state);
-      setStatus(state, `Pattern ${p.id}: ${p.name} (step 1 ready)`, "info");
+    if ((ch === "[" || ch === "]") && !key.alt) {
+      const forward = ch === "]";
+      const count = state.song.patterns.length;
+      const index = (state.activePattern + (forward ? 1 : count - 1)) % count;
+      selectPattern(state, index, forward ? 0 : state.cursorStep);
+      const pattern = getActivePattern(state);
+      setStatus(state, status.patternSelected(pattern.id, pattern.name, forward));
       return true;
     }
 
-    if (ch === "(") {
-      state.song.bpm = clamp(state.song.bpm - 4, 60, 240);
-      setStatus(state, `Tempo: ${state.song.bpm} BPM`, "info");
+    if (ch === "(" || ch === ")") {
+      changeTempo(state, ch === "(" ? -1 : 1);
       return true;
     }
-    if (ch === ")") {
-      state.song.bpm = clamp(state.song.bpm + 4, 60, 240);
-      setStatus(state, `Tempo: ${state.song.bpm} BPM`, "info");
+    if (ch === "i" || ch === "I") {
+      state.dialog = "chip";
+      return true;
+    }
+    if (ch === "p" || ch === "P") {
+      togglePlayMode(state);
       return true;
     }
 
@@ -1803,22 +1744,12 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
         setStatus(state, status.rhythmHint, "info");
         return true;
       }
-      if (ch === "i" || ch === "I") {
-        state.dialog = "chip";
-        return true;
-      }
       if (ch === "o" || ch === "O") {
         openSongsDialog();
         return true;
       }
       if (ch === "k" || ch === "K") {
         state.dialog = "scale";
-        return true;
-      }
-      if (ch === "p" || ch === "P") {
-        state.playMode = state.playMode === "song" ? "pattern" : "song";
-        state.synth.setPlayMode(state.playMode);
-        setStatus(state, state.playMode === "song" ? "Song Mode" : "Pattern Loop Mode", "info");
         return true;
       }
       if (ch === "u" || ch === "U") {
@@ -1849,18 +1780,8 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
           setStatus(state, status.drumRest(state.cursorStep + 1), "info");
           return true;
         }
-        if (ch === "i" || ch === "I") {
-          state.dialog = "chip";
-          return true;
-        }
         if (ch === "g" || ch === "G") {
           cycleChannelStyle(state);
-          return true;
-        }
-        if (ch === "p" || ch === "P") {
-          state.playMode = state.playMode === "song" ? "pattern" : "song";
-          state.synth.setPlayMode(state.playMode);
-          setStatus(state, state.playMode === "song" ? "Song Mode" : "Pattern Loop Mode", "info");
           return true;
         }
         if (ch === "u") {
@@ -2003,10 +1924,6 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       }
 
       // I. Non-conflicting DAW quick commands in PEN Mode
-      if (ch === "i" || ch === "I") {
-        state.dialog = "chip";
-        return true;
-      }
       if (ch === "g" || ch === "G") {
         cycleChannelStyle(state);
         return true;
@@ -2019,16 +1936,8 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
         }
         return true;
       }
-      if (ch === "m") {
-        const cur = state.song.channels[state.activeChannel];
-        cur.muted = !cur.muted;
-        setStatus(state, `${cur.name} ${cur.muted ? "muted" : "unmuted"}`, "info");
-        return true;
-      }
-      if (ch === "M") {
-        const cur = state.song.channels[state.activeChannel];
-        cur.solo = !cur.solo;
-        setStatus(state, `${cur.name} solo ${cur.solo ? "ON" : "OFF"}`, "info");
+      if (ch === "m" || ch === "M") {
+        toggleChannelMix(state, state.activeChannel, ch === "m" ? "muted" : "solo");
         return true;
       }
       if (ch === "o" || ch === "O") {
@@ -2040,15 +1949,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
         return true;
       }
       if (ch === "l" || ch === "L") {
-        state.scaleLock = !state.scaleLock;
-        focusChannelRegister(state);
-        setStatus(state, state.scaleLock ? "Scale Lock ON" : "Chromatic view", "info");
-        return true;
-      }
-      if (ch === "p" || ch === "P") {
-        state.playMode = state.playMode === "song" ? "pattern" : "song";
-        state.synth.setPlayMode(state.playMode);
-        setStatus(state, state.playMode === "song" ? "Song Mode" : "Pattern Loop Mode", "info");
+        toggleScaleLock(state);
         return true;
       }
       if (ch === "n" || ch === "N") {
@@ -2097,19 +1998,11 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       return true;
     }
     if (ch === "1" || ch === "2" || ch === "3" || ch === "4") {
-      selectChannel((parseInt(ch, 10) - 1) as ChannelId);
+      selectChannel(state, (parseInt(ch, 10) - 1) as ChannelId);
       return true;
     }
-    if (ch === "m" || ch === "M") {
-      const cur = state.song.channels[state.activeChannel];
-      cur.muted = !cur.muted;
-      setStatus(state, `${cur.name} ${cur.muted ? "muted" : "unmuted"}`, "info");
-      return true;
-    }
-    if (ch === "s" || ch === "S") {
-      const cur = state.song.channels[state.activeChannel];
-      cur.solo = !cur.solo;
-      setStatus(state, `${cur.name} solo ${cur.solo ? "ON" : "OFF"}`, "info");
+    if (ch === "m" || ch === "M" || ch === "s" || ch === "S") {
+      toggleChannelMix(state, state.activeChannel, ch.toLowerCase() === "m" ? "muted" : "solo");
       return true;
     }
     if (ch === "," || ch === "<" || ch === "." || ch === ">") {
@@ -2137,10 +2030,6 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       setStatus(state, `Default note length → ${state.defaultNoteLen} steps`, "info");
       return true;
     }
-    if (ch === "i" || ch === "I") {
-      state.dialog = "chip";
-      return true;
-    }
     if (ch === "w" || ch === "W") {
       cycleChannelStyle(state);
       return true;
@@ -2149,24 +2038,8 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       cycleChannelDuty(state);
       return true;
     }
-    if (ch === "-" || ch === "_") {
-      state.song.bpm = clamp(state.song.bpm - 4, 60, 240);
-      setStatus(state, `Tempo: ${state.song.bpm} BPM`, "info");
-      return true;
-    }
-    if (ch === "+" || ch === "=") {
-      state.song.bpm = clamp(state.song.bpm + 4, 60, 240);
-      setStatus(state, `Tempo: ${state.song.bpm} BPM`, "info");
-      return true;
-    }
-    if (ch === "p" || ch === "P") {
-      state.playMode = state.playMode === "song" ? "pattern" : "song";
-      state.synth.setPlayMode(state.playMode);
-      setStatus(
-        state,
-        state.playMode === "song" ? "Song Mode (full arrangement)" : "Pattern Loop Mode",
-        "info",
-      );
+    if (ch === "-" || ch === "_" || ch === "+" || ch === "=") {
+      changeTempo(state, ch === "-" || ch === "_" ? -1 : 1);
       return true;
     }
     if (ch === "a") {
@@ -2201,9 +2074,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       return true;
     }
     if (ch === "l" || ch === "L") {
-      state.scaleLock = !state.scaleLock;
-      focusChannelRegister(state);
-      setStatus(state, state.scaleLock ? "Scale Lock ON" : "Chromatic view", "info");
+      toggleScaleLock(state);
       return true;
     }
     if (ch === "g" || ch === "G") {
@@ -2255,7 +2126,69 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     },
     startAudio: () => audio.startStream(),
     requestQuit,
+    mcp: {
+      snapshot: () => ({ song: state.song, documentId, historyRevision: state.undo.revision,
+        savedSnapshot: state.savedSnapshot, activePattern: state.activePattern, activeChannel: state.activeChannel,
+        cursorStep: state.cursorStep, cursorPitch: getChannelRows(state)[state.cursorRow] ?? null,
+        scoreSelection: scoreSelectionIsCurrent() ? state.scoreSelection : null }),
+      ready: () => frameRef !== null && !state.dialog && !state.noteDrag,
+      approve: (review, signal) => new Promise<boolean>(resolve => {
+        if (signal.aborted || !frameRef || state.dialog || state.noteDrag) return resolve(false);
+        const cancel = () => finish(false);
+        const finish = (approved: boolean) => {
+          if (state.mcpReview?.finish !== finish) return;
+          signal.removeEventListener("abort", cancel);
+          state.mcpReview = null;
+          if (state.dialog === "mcpReview") state.dialog = null;
+          frameRef?.redraw();
+          resolve(approved);
+        };
+        state.mcpReview = { ...review, expandedBar: review.bars?.[0]?.bar ?? null, finish };
+        state.dialog = "mcpReview";
+        signal.addEventListener("abort", cancel, { once: true });
+        frameRef.redraw();
+      }),
+      apply: async (song, beforePublish) => {
+        const switching = synth.activeChipId !== song.chip;
+        // Prepare the actual live driver before publishing the song or pushing Undo.
+        const prepared = switching ? await synth.prepareChipDriver(song.chip) : null;
+        try {
+          beforePublish();
+        } catch (err) {
+          prepared?.dispose();
+          throw err;
+        }
+        state.undo.push(state.song);
+        synth.stop(true);
+        if (switching) synth.installChipDriver(prepared);
+        applySong(song);
+        synth.resetToStart();
+        state.scoreSelection = null;
+        state.rhythmNoteIndex = 0;
+        focusChannelRegister(state);
+        if (state.inputMode === "rhythm" && !focusRhythmNote(0, false)) {
+          state.inputMode = "pen";
+        }
+        setStatus(state, state.messages.mcp.applied, "ok");
+        frameRef?.redraw();
+      },
+      undo: () => {
+        const undone = undoEdit();
+        frameRef?.redraw();
+        return undone;
+      },
+      canAudition: () => audio.canAudition(),
+      audition: async (pcm, signal) => {
+        if (!await audio.queueAudition(pcm, signal)) return false;
+        setStatus(state, state.messages.mcp.auditioning, "info");
+        frameRef?.redraw();
+        return true;
+      },
+      stopAudition: () => audio.stopAudition(),
+    },
     dispose: () => {
+      state.mcpReview?.finish(false);
+      frameRef = null;
       audio.dispose();
       synth.dispose();
     },

@@ -51,8 +51,13 @@ async function start(message) {
       : undefined,
     onQuit: () => ui?.stop(),
   });
+  let closeMcp;
   try {
     await controller.initChip();
+    if (message.mcpSession !== undefined) {
+      const { listenForMcp } = await import("../dist/mcp/listener.js");
+      closeMcp = await listenForMcp(message.mcpSession, controller.mcp);
+    }
     controller.startAudio();
     ui = runApp({ ...controller.options, input, output });
     if (pendingStop === "quit") controller.requestQuit();
@@ -61,7 +66,11 @@ async function start(message) {
     if (code !== 0 || pendingStop === "host-lost") recover();
     return pendingStop === "host-lost" ? 1 : code === 130 ? 0 : code;
   } finally {
-    controller.dispose();
+    try {
+      closeMcp?.();
+    } finally {
+      controller.dispose();
+    }
   }
 }
 

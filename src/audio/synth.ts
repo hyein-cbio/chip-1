@@ -147,6 +147,13 @@ export class ChipSynth {
     return String(cfg.style);
   }
 
+  /** Load a driver without changing the live song or its audio engine. */
+  public async prepareChipDriver(id: ChipEngineId): Promise<HardwareChipDriver | null> {
+    const driver = await createHardwareChipDriver(id);
+    if (!driver && id !== "dsp") throw new Error(`No hardware driver for ${id}`);
+    return driver;
+  }
+
   /** Hot-swaps the active real WASM hardware sound chip (or built-in DSP). */
   public async setChipEngine(id: ChipEngineId): Promise<ChipEngineId> {
     const reqId = ++this.chipSwitchSeq;
@@ -166,12 +173,26 @@ export class ChipSynth {
       return id;
     }
 
-    const nextDriver = await createHardwareChipDriver(id);
-    if (reqId !== this.chipSwitchSeq) {
+    let nextDriver: HardwareChipDriver | null;
+    try {
+      nextDriver = await this.prepareChipDriver(id);
+    } catch (err) {
+      if (reqId !== this.chipSwitchSeq || this.song.chip !== id) return this.activeChipId;
+      this.song.chip = this.activeChipId;
+      throw err;
+    }
+    if (reqId !== this.chipSwitchSeq || this.song.chip !== id) {
       nextDriver?.dispose();
       return this.activeChipId;
     }
 
+    this.installChipDriver(nextDriver);
+    return this.activeChipId;
+  }
+
+  /** Take ownership of a prepared driver and invalidate any pending switch. */
+  public installChipDriver(nextDriver: HardwareChipDriver | null): void {
+    this.chipSwitchSeq++;
     const prev = this.hwDriver;
     this.hwDriver = nextDriver;
     this.clearHwGates();
@@ -181,7 +202,6 @@ export class ChipSynth {
       prev.allNotesOff();
       prev.dispose();
     }
-    return this.activeChipId;
   }
 
   private clearHwGates(): void {
@@ -315,6 +335,7 @@ export class ChipSynth {
   }
 
   public dispose(): void {
+    this.chipSwitchSeq++; // Do not attach an in-flight chip after closing the editor.
     this.stop(true);
     if (this.hwDriver) {
       this.hwDriver.dispose();

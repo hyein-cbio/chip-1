@@ -72,12 +72,16 @@ async function renderSynthLoopAsync(
   mode: PlayMode,
   patternIndex: number | undefined,
   loops: number,
+  signal?: AbortSignal,
 ): Promise<Int16Array> {
+  signal?.throwIfAborted();
   const { pcm, renderBlocks } = prepareRender(synth, mode, patternIndex, loops);
   let sliceStart = performance.now();
   for (const _ of renderBlocks()) {
+    signal?.throwIfAborted();
     if (performance.now() - sliceStart >= RENDER_SLICE_MS) {
       await new Promise<void>((resolve) => setImmediate(resolve));
+      signal?.throwIfAborted();
       sliceStart = performance.now();
     }
   }
@@ -102,11 +106,12 @@ export function renderSongToPcm(
   }
 }
 
-/** Async PCM renderer using the song's REAL hardware WASM sound chip (NES/GB/YM2413/SID/YM2612). */
+/** Async PCM renderer using the song's selected sound engine. */
 export async function renderSongToPcmWithChip(
   song: Song,
-  options: { mode?: PlayMode; patternIndex?: number; loops?: number } = {},
+  options: { mode?: PlayMode; patternIndex?: number; loops?: number; signal?: AbortSignal } = {},
 ): Promise<Int16Array> {
+  options.signal?.throwIfAborted();
   const copy = cloneSong(song);
   const synth = new ChipSynth(copy);
   try {
@@ -116,6 +121,7 @@ export async function renderSongToPcmWithChip(
       options.mode ?? "song",
       options.patternIndex,
       Math.max(1, options.loops ?? 1),
+      options.signal,
     );
   } finally {
     synth.dispose();

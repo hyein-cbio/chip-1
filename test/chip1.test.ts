@@ -46,7 +46,7 @@ import {
   midiToName,
   nameToMidi,
 } from "../src/model/theory.ts";
-import type { ChipEngineId } from "../src/model/types.ts";
+import { CHIP_ENGINES } from "../src/model/types.ts";
 import { createChip1App } from "../src/ui/app.ts";
 
 describe("Music Theory, Notation & MML", () => {
@@ -222,9 +222,7 @@ describe("Project Editing, Generator, Undo & Save/Load", () => {
 });
 
 describe("Real Open-Source Hardware Sound Chips (tetorica-fm2612 WASM)", () => {
-  const chips: ChipEngineId[] = ["nes", "gameboy", "ym2413", "sid", "ym2612", "dsp"];
-
-  for (const chipId of chips) {
+  for (const { id: chipId } of CHIP_ENGINES) {
     it(`synthesizes real audible stereo audio on ${chipId.toUpperCase()}`, async () => {
       const song = createOverworldQuest();
       song.chip = chipId;
@@ -277,6 +275,61 @@ describe("Real Open-Source Hardware Sound Chips (tetorica-fm2612 WASM)", () => {
 });
 
 describe("CHIP-1 TUI Handwritten Pen Mode & Multi-Chip UI (createTestApp)", () => {
+  it("shares tempo, mixer, transport and channel actions between buttons and shortcuts", (t) => {
+    const ctrl = createChip1App({ initialSong: createBlankSong(), headlessAudio: true });
+    t.after(() => ctrl.dispose());
+    const app = createTestApp({ ...ctrl.options, columns: 120, rows: 32 });
+    const click = (label: string, delta = 0) => {
+      const at = app.find(label);
+      assert.ok(at, `Visible control: ${label}`);
+      app.click(at.x + delta, at.y);
+    };
+
+    const tempo = "BPM 128 [-][+]";
+    click(tempo, tempo.length - 2);
+    assert.equal(ctrl.state.song.bpm, 132);
+    app.type("(");
+    assert.equal(ctrl.state.song.bpm, 128);
+    app.type("v+");
+    assert.equal(ctrl.state.song.bpm, 132);
+    app.type("-");
+    assert.equal(ctrl.state.song.bpm, 128);
+
+    click("[M]");
+    assert.equal(ctrl.state.song.channels[0].muted, true);
+    app.type("m");
+    assert.equal(ctrl.state.song.channels[0].muted, false);
+    click("[S]");
+    assert.equal(ctrl.state.song.channels[0].solo, true);
+    app.type("s");
+    assert.equal(ctrl.state.song.channels[0].solo, false);
+
+    click("[PAT ]");
+    assert.equal(ctrl.state.playMode, "song");
+    app.press("ctrl+p");
+    assert.equal(ctrl.state.playMode, "pattern");
+    click("▶ PLAY");
+    assert.equal(ctrl.state.synth.getPlaybackState().playing, true);
+    app.type(" ");
+    assert.equal(ctrl.state.synth.getPlaybackState().playing, false);
+
+    app.type("v1b");
+    assert.equal(ctrl.state.inputMode, "rhythm");
+    app.type("p");
+    assert.equal(ctrl.state.playMode, "song");
+    assert.equal(ctrl.state.inputMode, "rhythm");
+    click("F4 DRUMS");
+    assert.equal(ctrl.state.activeChannel, 3);
+    assert.equal(ctrl.state.inputMode, "pen");
+    ctrl.state.cursorStep = 5;
+    app.type("[");
+    assert.equal(ctrl.state.activePattern, ctrl.state.song.patterns.length - 1);
+    assert.equal(ctrl.state.cursorStep, 5);
+    app.type("]");
+    assert.equal(ctrl.state.activePattern, 0);
+    assert.equal(ctrl.state.cursorStep, 0);
+  });
+
   it("supports handwritten sheet-music pen entry (C-B, durations, sharp/flat, tie, rest, drums, MML, chips)", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "chip1-ui-"));
     try {
@@ -632,9 +685,8 @@ describe("CHIP-1 TUI Handwritten Pen Mode & Multi-Chip UI (createTestApp)", () =
     tallCtrl.dispose();
   });
 
-  it("never crashes on extreme MIDI pitches (0..127 including F0 and G9) across all 6 hardware chips", async () => {
-    const chips: ChipEngineId[] = ["nes", "gameboy", "ym2413", "sid", "ym2612", "dsp"];
-    for (const chipId of chips) {
+  it("never crashes on extreme MIDI pitches (0..127 including F0 and G9) across all sound engines", async () => {
+    for (const { id: chipId } of CHIP_ENGINES) {
       const song = createOverworldQuest();
       song.chip = chipId;
       const synth = new ChipSynth(song);

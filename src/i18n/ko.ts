@@ -1,3 +1,4 @@
+import { CHIP_ENGINES } from "../model/types.ts";
 import type { Messages } from "./en.ts";
 
 export const ko = {
@@ -13,14 +14,42 @@ export const ko = {
 옵션:
   --lang <en|ko>         화면과 도움말 언어 (기본값: en)
   --preset <id>          프리셋으로 시작: overworld | lullaby | neon | boss | c64 | blank
-  --chip <id>            사운드 칩 지정: nes | gameboy | ym2413 | sid | ym2612 | dsp
+  --chip <id>            사운드 엔진 지정 (아래 ID 목록 참고)
   --export-wav <path>    곡을 칩으로 렌더링해 .wav로 저장하고 종료
   --export-score <path>  인터랙티브 VexFlow 웹 악보(.html)를 저장하고 종료
   --theme <paper|neon>   웹 악보 테마 (기본값: paper)
   --no-audio             웹 악보에 WAV 오디오를 넣지 않음
   --headless             시스템 오디오 없이 화면만 사용
-  -h, --help             이 도움말 표시`,
+  --mcp-session <name>   이름을 지정해 로컬 MCP 편집 도구 허용 (macOS/Linux)
+  mcp --session <name>   열린 편집 세션에 연결하는 MCP stdio 브리지 실행
+  -h, --help             이 도움말 표시
+
+사운드 엔진 ID: ${CHIP_ENGINES.map(({ id }) => id).join(", ")}`,
     invalidLanguage: "--lang에는 en 또는 ko를 지정하세요.",
+    invalidMcpSession: "MCP 세션 이름에는 영문자, 숫자, 밑줄, 하이픈을 1~32자 쓸 수 있습니다.",
+    mcpBridgeUsage: "사용법: chip-1 mcp --session <name>",
+  },
+  mcp: {
+    title: "MCP 편집 확인",
+    review: (scope: string) => "편집안 검토 · " + scope,
+    undoPrompt: "가장 최근 MCP 편집을 되돌릴까요?",
+    cancel: "거절",
+    apply: "저장하지 않고 적용",
+    undo: "저장하지 않고 되돌리기",
+    hint: "Tab: 승인 / 마디 / 상세 · Enter 선택 · Esc 거절",
+    orderBefore: "재생 순서 변경 전",
+    orderAfter: "재생 순서 변경 후",
+    bar: (bar: number) => bar + "마디",
+    barSummary: (bar: number, count: number) => bar + "마디 · 음표 변경 " + count + "개",
+    patternUses: (before: string, after: string) => "패턴을 사용하는 마디: " + before + " → " + after,
+    applied: "MCP 편집 적용 · Ctrl+Z로 되돌리기",
+    auditioning: "MCP 미리 듣기 · Space로 일반 재생 시작",
+  },
+  chipPicker: {
+    title: "하드웨어 사운드 칩 / DSP",
+    heading: "악보는 그대로 두고 음원만 바꿉니다.",
+    hint: "↑/↓ 이동 · Enter 선택 · Esc 취소",
+    failed: (chip: string, detail: string) => `음원 초기화 실패 (${detail}). ${chip} 음원을 계속 사용합니다.`,
   },
   language: {
     title: "언어",
@@ -94,7 +123,7 @@ export const ko = {
     language: "화면 언어 변경",
     grid: "음정 모드와 피아노 롤 전환",
     channel: "채널 선택 (리드/화음/베이스/드럼)",
-    chip: "사운드 칩 선택 (NES/GB/FM/SID)",
+    chip: "사운드 엔진 선택",
     patch: "음색 패치 변경. Ctrl+D로 펄스 듀티 변경",
     muteSolo: "채널 음소거 / 솔로",
     transpose: "조성을 반음 단위로 전조",
@@ -116,6 +145,14 @@ export const ko = {
     hint: "Esc 닫기 · ↑/↓ 스크롤",
   },
   status: {
+    tempoChanged: (bpm) => `빠르기: ${bpm} BPM`,
+    channelMute: (name, muted) => `${name} ${muted ? "음소거" : "음소거 해제"}`,
+    channelSolo: (name, solo) => `${name} 솔로 ${solo ? "켜짐" : "꺼짐"}`,
+    playbackPaused: "재생 일시 정지",
+    playbackStarted: (pattern, bpm, chip) => `${pattern ?? "곡"} 재생 중 (${bpm} BPM · ${chip})`,
+    playModeChanged: (song) => song ? "곡 전체 재생 모드" : "패턴 반복 모드",
+    patternSelected: (id, name, fromStart) => `패턴 ${id}: ${name}${fromStart ? " (첫 스텝부터 입력)" : ""}`,
+    scaleLockChanged: (locked) => locked ? "음계 잠금 켜짐" : "모든 반음 표시",
     pitchReady: "✎ 음정 모드: 1–7 음 · 0 쉼표 · B 박자",
     repitchReady: (index, total, pitch) => `↻ 음정만 변경 #${index}/${total} (${pitch}) · 1–7 입력`,
     repitchChanged: (pitch, next, total) => `↻ ${pitch} · 다음 #${next}/${total}`,

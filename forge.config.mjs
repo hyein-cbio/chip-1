@@ -5,7 +5,7 @@ import { buildDesktop, nativeAudio } from "./desktop/build.mjs";
 import { MakerDMG } from "./desktop/maker-dmg.mjs";
 
 const runtimeFiles = new Set([
-  "", "/", "/package.json", "/LICENSE", "/desktop", "/desktop/main.mjs",
+  "", "/", "/package.json", "/LICENSE", "/THIRD_PARTY_NOTICES.md", "/desktop", "/desktop/main.mjs",
   "/desktop/editor.mjs", "/desktop/preload.cjs", "/desktop-build",
 ]);
 const runtimeDirs = ["/dist", "/node_modules", "/desktop-build/renderer", "/desktop-build/licenses"];

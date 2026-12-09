@@ -8,12 +8,16 @@ export class UndoStack {
   private past: Song[] = [];
   private future: Song[] = [];
   private maxDepth: number;
+  private serial = 0;
+
+  get revision(): number { return this.serial; }
 
   constructor(maxDepth = 50) {
     this.maxDepth = maxDepth;
   }
 
   push(snapshot: Song): void {
+    this.serial++;
     this.past.push(cloneSong(snapshot));
     if (this.past.length > this.maxDepth) {
       this.past.shift();
@@ -24,6 +28,7 @@ export class UndoStack {
   undo(current: Song): Song | null {
     const prev = this.past.pop();
     if (!prev) return null;
+    this.serial++;
     this.future.push(cloneSong(current));
     return prev;
   }
@@ -31,11 +36,13 @@ export class UndoStack {
   redo(current: Song): Song | null {
     const next = this.future.pop();
     if (!next) return null;
+    this.serial++;
     this.past.push(cloneSong(current));
     return next;
   }
 
   clear(): void {
+    this.serial++;
     this.past.length = 0;
     this.future.length = 0;
   }

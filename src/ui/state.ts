@@ -1,6 +1,7 @@
 import type { AudioEngine } from "../audio/engine.ts";
 import type { ChipSynth, PlayMode } from "../audio/synth.ts";
 import type { Locale, Messages } from "../i18n/index.ts";
+import type { EditReview } from "../mcp/review.ts";
 import type { PitchRelation } from "../model/notation.ts";
 import { type SongFileRevision, UndoStack } from "../model/project.ts";
 import { stripUnsafeText } from "../model/songSchema.ts";
@@ -15,7 +16,7 @@ import {
 } from "../model/types.ts";
 import type { HitRegion, PianoCell } from "./theme.ts";
 
-export type DialogKind = "songs" | "scale" | "chip" | "mml" | "rename" | "help" | "unsaved" | "language" | "patternEdit";
+export type DialogKind = "songs" | "scale" | "chip" | "mml" | "rename" | "help" | "unsaved" | "language" | "patternEdit" | "mcpReview";
 export type InputMode = "pen" | "rhythm" | "repitch" | "grid";
 export type UnsavedAction = "quit" | "open";
 
@@ -76,6 +77,7 @@ export interface AppState {
   savedSnapshot: string;
   pendingAction: { kind: UnsavedAction; run: () => void } | null;
   pendingPatternEdit: { index: number; mode: "choose" | "reset" | "delete" } | null;
+  mcpReview: (EditReview & { expandedBar: number | null; finish: (approved: boolean) => void }) | null;
   penCapacityAt: { pattern: number; step: number } | null;
 
   statusText: string;
