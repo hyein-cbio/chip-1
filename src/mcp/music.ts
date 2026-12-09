@@ -1,7 +1,8 @@
 import { foldMidiToChipRange, getChipPitchRange } from "../audio/chipDriver.ts";
 import { MAX_NOTE_LENGTH, MAX_NOTES_PER_CHANNEL } from "../model/songSchema.ts";
 import { NOTE_NAMES, SCALE_MAP } from "../model/theory.ts";
-import { createEmptyPattern, MAX_ORDER_LENGTH, MAX_PATTERNS, STEPS_PER_PATTERN, type ChannelId, type Note, type Pattern, type Song } from "../model/types.ts";
+import { patternHasEvents, setTriplets, spansOverlap, TripletError, tripletRuns, tripletsIn, validateTripletOverlaps } from "../model/triplets.ts";
+import { createEmptyPattern, MAX_ORDER_LENGTH, MAX_PATTERNS, STEPS_PER_PATTERN, type ChannelId, type Note, type Pattern, type Song, type TripletGroup } from "../model/types.ts";
 import { trackId, tracks } from "./scoreAddress.ts";
 import { fail, MAX_PREVIEW_BARS, type EditNoteOperation, type ToolInput } from "./tools.ts";
 
@@ -29,7 +30,7 @@ export class ScoreDraft {
   readonly warnings = new Set<string>();
   readonly base: Song;
   // Identity is draft-local and never stored in Song or .chip.json. It survives sorting and copies made for repeated bars.
-  private readonly identities = new WeakMap<Note, string>();
+  private readonly identities = new WeakMap<Note | TripletGroup, string>();
   private readonly repeatedSources = new Map<number, Pattern>();
 
   constructor(base: Song, trackIdentities = false) {
@@ -38,6 +39,8 @@ export class ScoreDraft {
     if (trackIdentities) {
       this.song.patterns.forEach((pattern, p) => pattern.notes.forEach((notes, ch) =>
         notes.forEach((note, i) => this.identities.set(note, `${p}:${ch}:${i}`))));
+      this.song.patterns.forEach((pattern, p) => pattern.triplets?.forEach((groups, ch) =>
+        groups.forEach((group, i) => this.identities.set(group, `${p}:${ch}:${i}`))));
     }
   }
 
@@ -52,6 +55,21 @@ export class ScoreDraft {
     const key = `${this.base.order[bar - 1]}:${channel}:${index}`;
     const found = patternAt(this.song, bar).notes[channel].findIndex(note => this.identities.get(note) === key);
     if (found < 0) fail("NOTE_REMOVED_IN_BATCH", "An earlier operation replaced this note. No other note was selected.");
+    return found;
+  }
+
+  copyGroup(group: TripletGroup): TripletGroup {
+    const copy = structuredClone(group);
+    const id = this.identities.get(group);
+    if (id !== undefined) this.identities.set(copy, id);
+    return copy;
+  }
+
+  baseGroup(bar: number, channel: ChannelId, index: number): TripletGroup {
+    if (!tripletsIn(patternAt(this.base, bar), channel)[index]) fail("TRIPLET_NOT_FOUND", "The groupRef does not select a triplet in this revision.");
+    const key = `${this.base.order[bar - 1]}:${channel}:${index}`;
+    const found = tripletsIn(patternAt(this.song, bar), channel).find(group => this.identities.get(group) === key);
+    if (!found) fail("TRIPLET_REMOVED_IN_BATCH", "An earlier operation removed or replaced this triplet.");
     return found;
   }
 
@@ -70,7 +88,7 @@ export class ScoreDraft {
     this.checkAppend(count);
     const assigned = new Set(this.song.order);
     for (let i = 0; i < count; i++) {
-      let slot = this.song.patterns.findIndex((p, index) => !assigned.has(index) && p.notes.every(lane => lane.length === 0));
+      let slot = this.song.patterns.findIndex((p, index) => !assigned.has(index) && !patternHasEvents(p));
       if (slot < 0) {
         if (this.song.patterns.length >= MAX_PATTERNS) fail("PATTERN_LIMIT", "No unused blank pattern slot remains.");
         const fresh = createEmptyPattern(this.song.patterns.length);
@@ -98,32 +116,48 @@ export class ScoreDraft {
     const sorted = notes.map(note => this.copyNote(note)).sort(compare);
     const current = pattern.notes[channel];
     if (current.length === sorted.length && [...current].sort(compare).every((note, i) => noteKey(note) === noteKey(sorted[i]))) return;
+    this.editablePattern(bar, channel, repeat).notes[channel] = sorted;
+  }
+
+  writeGroups(bar: number, channel: 0 | 1 | 2, groups: TripletGroup[], repeat: "occurrence" | "all_repeats"): void {
+    const current = tripletsIn(patternAt(this.song, bar), channel);
+    if (current.length === groups.length && current.every((group, i) => group === groups[i])) return;
+    setTriplets(this.editablePattern(bar, channel, repeat), channel, groups.map(group => this.copyGroup(group)));
+  }
+
+  private editablePattern(bar: number, channel: ChannelId, repeat: "occurrence" | "all_repeats"): Pattern {
+    const pattern = patternAt(this.song, bar);
     const idx = this.song.order[bar - 1];
     const occurrences = this.song.order.flatMap((p, i) => p === idx ? [i + 1] : []);
     if (repeat === "occurrence" && occurrences.length > 1) {
       let slot = this.song.patterns.length;
       if (slot >= MAX_PATTERNS) {
         const assigned = new Set(this.song.order);
-        slot = this.song.patterns.findIndex((candidate, i) => !assigned.has(i) && candidate.notes.every(lane => lane.length === 0));
+        slot = this.song.patterns.findIndex((candidate, i) => !assigned.has(i) && !patternHasEvents(candidate));
         if (slot < 0) fail("PATTERN_LIMIT", "No pattern slot remains to isolate this occurrence.");
       }
       const unused = this.song.patterns[slot];
       const copy = { ...pattern, id: unused?.id ?? this.nextPatternId(), name: unused?.name ?? pattern.name,
         notes: pattern.notes.map(lane => lane.map(note => this.copyNote(note))) as typeof pattern.notes };
-      copy.notes[channel] = sorted;
+      if (pattern.triplets) copy.triplets = pattern.triplets.map(lane => lane.map(group => this.copyGroup(group))) as NonNullable<Pattern["triplets"]>;
       this.song.patterns[slot] = copy;
       this.song.order[bar - 1] = slot;
       this.warnings.add(`Bar ${bar} uses a copy of its shared pattern.`);
       this.lanes.set(`${bar}:${channel}`, { bar, channel });
-    } else {
-      pattern.notes[channel] = sorted;
-      for (const at of occurrences) this.lanes.set(`${at}:${channel}`, { bar: at, channel });
-      if (occurrences.length > 1) this.warnings.add(`Shared pattern edit affects bars ${occurrences.join(", ")}.`);
+      return copy;
     }
+    for (const at of occurrences) this.lanes.set(`${at}:${channel}`, { bar: at, channel });
+    if (occurrences.length > 1) this.warnings.add(`Shared pattern edit affects bars ${occurrences.join(", ")}.`);
+    return pattern;
   }
 
   validate(): void {
     if (JSON.stringify(this.song) === JSON.stringify(this.base)) fail("NO_CHANGE", "The proposal makes no changes.");
+    try { validateTripletOverlaps(this.song); }
+    catch (err) {
+      if (!(err instanceof TripletError)) throw err;
+      fail("TRIPLET_COLLISION", err.message);
+    }
     // Check changed lanes in playback order, including notes held across either barline.
     for (const { bar, channel } of this.lanes.values()) {
       const notes = patternAt(this.song, bar).notes[channel];
@@ -193,7 +227,9 @@ function overlaps(
   for (let at = bar - 4; at <= Math.ceil(end / STEPS); at++) {
     if (otherBarsOnly && at === bar) continue;
     const wrapped = wrappedOrderBar(song, at);
-    const notes = replacementAt?.(wrapped) ?? patternAt(song, wrapped).notes[channel];
+    const pattern = patternAt(song, wrapped);
+    if (tripletsIn(pattern, channel).some(group => spansOverlap(start, note.length, (at - 1) * STEPS + group.step, group.spanSteps))) return true;
+    const notes = replacementAt?.(wrapped) ?? pattern.notes[channel];
     for (const other of notes) {
       const otherStart = (at - 1) * STEPS + other.step;
       if ((at !== bar || other !== self) && (channel !== 3 || note.pitch === other.pitch) &&
@@ -254,10 +290,18 @@ function chordFunction(song: Song, chord: Chord): string {
   return degree === 0 ? "tonic" : degree === 7 || degree === 11 ? "dominant" : degree === 2 || degree === 5 ? "predominant" : "color";
 }
 
+function* soundingNotes(pattern: Pattern, channel: 0 | 2) {
+  yield* pattern.notes[channel];
+  for (const group of tripletsIn(pattern, channel)) for (const run of tripletRuns(group)) {
+    yield { step: group.step + run.start * group.spanSteps / 3, length: (run.end - run.start) * group.spanSteps / 3,
+      pitch: run.pitch, velocity: run.velocity };
+  }
+}
+
 function evidence(song: Song, bar: number, channel: 0 | 2): { pitch: number; weight: number }[] {
   const result: { pitch: number; weight: number }[] = [];
   for (let at = bar - 4; at <= bar; at++) {
-    for (const n of patternAt(song, wrappedOrderBar(song, at)).notes[channel]) {
+    for (const n of soundingNotes(patternAt(song, wrappedOrderBar(song, at)), channel)) {
       const start = n.step - (bar - at) * STEPS;
       const count = Math.min(STEPS, start + n.length) - Math.max(0, start);
       if (count > 0) result.push({ pitch: n.pitch, weight: (count + (start === 0 || start === 8 ? 4 : 0)) * (channel === 2 ? 1.5 : 1) });
@@ -290,7 +334,7 @@ export function analyzeHarmony(song: Song, range: BarRange) {
 function soundingLeadPitch(song: Song, bar: number, step: number): number | undefined {
   for (let at = bar; at >= bar - 4; at--) {
     const relativeStep = step + (bar - at) * STEPS;
-    const lead = patternAt(song, wrappedOrderBar(song, at)).notes[0].findLast(n => n.step <= relativeStep && n.step + n.length > relativeStep);
+    const lead = [...soundingNotes(patternAt(song, wrappedOrderBar(song, at)), 0)].findLast(n => n.step <= relativeStep && n.step + n.length > relativeStep);
     if (lead) return foldMidiToChipRange(song.chip, 0, lead.pitch);
   }
   return undefined;

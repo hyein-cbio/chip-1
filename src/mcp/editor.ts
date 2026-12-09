@@ -3,17 +3,20 @@ import { performance } from "node:perf_hooks";
 import { getChipPitchRange } from "../audio/chipDriver.ts";
 import { ChipSynth } from "../audio/synth.ts";
 import { renderSongToPcmWithChip } from "../audio/wav.ts";
-import { CHIP_ENGINES, createEmptyPattern, STEPS_PER_PATTERN, type ChannelId, type Note, type Pattern, type Song } from "../model/types.ts";
+import { patternHasEvents, tripletsIn } from "../model/triplets.ts";
+import { CHIP_ENGINES, createEmptyPattern, STEPS_PER_PATTERN, type ChannelId, type Note, type Pattern, type Song, type TripletGroup } from "../model/types.ts";
 import { MAX_SONG_FILE_BYTES } from "../model/songSchema.ts";
 import { analyzeHarmony, type BarRange, checkRange, editOneNote, patternAt, proposeParts, ScoreDraft } from "./music.ts";
 import { buildReview, type EditReview, orderEntries, previewPage } from "./review.ts";
 import { trackId, tracks } from "./scoreAddress.ts";
+import { describeTriplet, editTriplet } from "./tripletTools.ts";
 import { EditError, fail, MAX_PREVIEW_BARS, type ToolRequest } from "./tools.ts";
 
 export interface EditorMcpHooks {
   snapshot(): {
     song: Song; documentId: string; historyRevision: number; savedSnapshot: string; activePattern: number; activeChannel: ChannelId;
     cursorStep: number; cursorPitch: number | null; scoreSelection: { pattern: Pattern; channel: ChannelId; note: Note } | null;
+    tripletSelection?: { pattern: Pattern; channel: 0 | 1 | 2; group: TripletGroup; index: number } | null;
   };
   apply(song: Song, beforePublish: () => void): Promise<void>;
   undo(): boolean;
@@ -106,8 +109,8 @@ export class EditorSession {
     // Exact per-note changes are paginated separately so the initial response stays small.
     return { songId: base.songId, revision: base.revision, previewId: id, audition: range,
       bpm: draft.song.bpm, chip: draft.song.chip, summary: review.lines, order: review.order,
-      affectedBars: review.bars?.map(({ bar, noteCount }) => ({ bar, noteCount })),
-      changeCount: review.bars?.reduce((count, bar) => count + bar.noteCount, 0) ?? 0,
+      affectedBars: review.bars?.map(({ bar, noteCount, tripletCount }) => ({ bar, noteCount, tripletCount })),
+      changeCount: review.bars?.reduce((count, bar) => count + bar.noteCount + bar.tripletCount, 0) ?? 0,
       warnings: warnings.slice(0, 24), chordPlan };
   }
 
@@ -130,7 +133,7 @@ export class EditorSession {
   async run(request: ToolRequest, signal: AbortSignal): Promise<object> {
     switch (request.name) {
       case "get_song_context": {
-        const { song, songId, revision, dirty, activePattern, activeChannel, cursorPitch, cursorStep, scoreSelection } = this.read();
+        const { song, songId, revision, dirty, activePattern, activeChannel, cursorPitch, cursorStep, scoreSelection, tripletSelection } = this.read();
         const lastEditId = this.lastEdit?.revision === revision ? this.lastEdit.id : null;
         const order = orderEntries(song);
         const barCandidates = (slot: number) => order.filter(entry => entry.patternSlot === slot + 1).map(entry => entry.bar);
@@ -146,6 +149,21 @@ export class EditorSession {
               noteRef: candidates.length === 1 ? candidates[0].noteRef : null };
           }
         }
+        let selectedTriplet = null;
+        if (tripletSelection) {
+          const { pattern, channel, group, index } = tripletSelection;
+          const patternIndex = song.patterns.indexOf(pattern);
+          const groupIndex = tripletsIn(pattern, channel).indexOf(group);
+          if (patternIndex >= 0 && groupIndex >= 0) {
+            const candidates = barCandidates(patternIndex).map(bar => {
+              const described = describeTriplet(group, revision, bar, channel, groupIndex);
+              return { bar, groupRef: described.groupRef, slotRef: described.slots[index].slotRef };
+            });
+            selectedTriplet = { ...group, track: tracks[channel], patternSlot: patternIndex + 1, slot: index + 1, candidates,
+              groupRef: candidates.length === 1 ? candidates[0].groupRef : null,
+              slotRef: candidates.length === 1 ? candidates[0].slotRef : null };
+          }
+        }
         const engines = request.input.include?.includes("engines") ? CHIP_ENGINES.map(engine => ({ ...engine,
           pitchRanges: Object.fromEntries(([0, 1, 2] as const).map(ch => {
             const [minMidi, maxMidi] = getChipPitchRange(engine.id, ch);
@@ -154,7 +172,7 @@ export class EditorSession {
         })) : undefined;
         return { songId, revision, dirty, lastEditId, title: song.title, bpm: song.bpm, swing: song.swing,
           root: song.rootNote, scale: song.scale, chip: song.chip,
-          activePattern: activePattern + 1, activeTrack: tracks[activeChannel], selectedNote,
+          activePattern: activePattern + 1, activeTrack: tracks[activeChannel], selectedNote, selectedTriplet,
           cursor: { patternSlot: activePattern + 1, track: tracks[activeChannel], step: cursorStep, pitch: cursorPitch,
             beat: Math.floor(cursorStep / 4) + 1, substep: cursorStep % 4, candidateBars: barCandidates(activePattern) },
           tracks: song.channels.map((c, i) => ({ id: tracks[i], name: c.name, muted: c.muted, solo: c.solo })),
@@ -165,16 +183,26 @@ export class EditorSession {
         const input = request.input;
         const { song } = this.checked(input);
         checkRange(song, input);
-        const notes = [];
+        const notes: (Note & { bar: number; track: (typeof tracks)[number]; noteRef: string | null; beat: number; substep: number })[] = [];
+        const triplets: ReturnType<typeof describeTriplet>[] = [];
+        const end = input.offset + input.limit;
+        let index = 0;
+        const take = () => {
+          const at = index++;
+          return at >= input.offset && at < end;
+        };
         for (let bar = input.fromBar; bar <= input.toBar; bar++) {
-          for (const [ch, lane] of patternAt(song, bar).notes.entries()) {
+          const pattern = patternAt(song, bar);
+          for (const ch of [0, 1, 2, 3] as const) {
             if (input.track && input.track !== tracks[ch]) continue;
-            for (const [i, n] of lane.entries()) notes.push({ ...n, bar, track: tracks[ch],
+            for (const [i, n] of pattern.notes[ch].entries()) if (take()) notes.push({ ...n, bar, track: tracks[ch],
               noteRef: ch === 3 ? null : noteRef(input.revision, bar, ch, i), beat: Math.floor(n.step / 4) + 1, substep: n.step % 4 });
+            if (ch !== 3) for (const [i, group] of tripletsIn(pattern, ch).entries()) {
+              if (take()) triplets.push(describeTriplet(group, input.revision, bar, ch, i));
+            }
           }
         }
-        const end = input.offset + input.limit;
-        return { songId: input.songId, revision: input.revision, notes: notes.slice(input.offset, end), nextOffset: end < notes.length ? end : null };
+        return { songId: input.songId, revision: input.revision, notes, triplets, nextOffset: end < index ? end : null };
       }
       case "get_preview_details": {
         const input = request.input;
@@ -189,7 +217,7 @@ export class EditorSession {
       case "preview_edit": {
         const base = this.checked(request.input);
         const ops = request.input.operations;
-        const draft = new ScoreDraft(base.song, ops.some(op => op.type === "edit_note"));
+        const draft = new ScoreDraft(base.song, ops.some(op => op.type === "edit_note" || "groupRef" in op || "slotRef" in op));
         const bars: number[] = [];
         for (const op of ops) {
           switch (op.type) {
@@ -208,19 +236,36 @@ export class EditorSession {
               bars.push(editOneNote(draft, op));
               break;
             }
+            case "put_triplet":
+            case "resize_triplet":
+            case "remove_triplet":
+            case "edit_triplet_slot":
+              bars.push(editTriplet(draft, op, base.revision));
+              break;
             case "replace_notes":
             case "transpose_notes": {
               const ch = trackId(op.track);
               const notes = op.type === "replace_notes" ? op.notes : patternAt(draft.song, op.bar).notes[ch]
                 .map(n => draft.copyNote(n, { pitch: n.pitch + op.semitones }));
               draft.write(op.bar, ch, notes, op.repeat);
+              if (op.type === "transpose_notes" && ch !== 3) {
+                const groups = tripletsIn(patternAt(draft.song, op.bar), ch).map(group => {
+                  const next = draft.copyGroup(group);
+                  for (const slot of next.slots) if (slot.type === "note") {
+                    slot.pitch += op.semitones;
+                    if (slot.pitch < 0 || slot.pitch > 127) fail("INVALID_TRIPLET", `Bar ${op.bar}, ${op.track}: transposition exceeds MIDI range.`);
+                  }
+                  return next;
+                });
+                if (op.semitones) draft.writeGroups(op.bar, ch, groups, op.repeat);
+              }
               bars.push(op.bar);
               break;
             }
           }
         }
         const globalChange = draft.song.chip !== base.song.chip || draft.song.bpm !== base.song.bpm;
-        const firstMusic = globalChange ? base.song.order.findIndex(slot => base.song.patterns[slot].notes.some(notes => notes.length > 0)) + 1 : 0;
+        const firstMusic = globalChange ? base.song.order.findIndex(slot => patternHasEvents(base.song.patterns[slot])) + 1 : 0;
         const firstEdited = bars.length ? Math.min(...bars) : 0;
         const fromBar = firstMusic && firstEdited && firstMusic - firstEdited < MAX_PREVIEW_BARS
           ? Math.min(firstMusic, firstEdited) : firstMusic || firstEdited || 1;
@@ -253,13 +298,13 @@ export class EditorSession {
         const fromIndex = p.range.fromBar - 1;
         const leadIn = Math.max(0, fromIndex - 4);
         const sample = { ...padded, order: padded.order.slice(leadIn, p.range.toBar) };
-        const counter = fromIndex === leadIn ? null : new ChipSynth({ ...padded, order: padded.order.slice(leadIn, fromIndex) });
+        const counter = fromIndex === leadIn ? null : new ChipSynth({ ...padded, order: padded.order.slice(leadIn, fromIndex) }, leadIn);
         counter?.setPlayMode("song");
         const startSample = 2 * (counter?.getCycleFrameCount() ?? 0);
         counter?.dispose();
         this.rendering = true;
         try {
-          const pcm = (await renderSongToPcmWithChip(sample, { signal })).subarray(startSample);
+          const pcm = (await renderSongToPcmWithChip(sample, { signal, timelineStartBar: leadIn })).subarray(startSample);
           if (signal.aborted) fail("CANCELLED", "The tool call was cancelled.");
           this.preview(p.id);
           if (this.approving || !this.hooks.ready()) fail("EDITOR_BUSY", "The editor is no longer ready to audition.");

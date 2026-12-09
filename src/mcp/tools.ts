@@ -19,8 +19,19 @@ const editNote = z.strictObject({ type: z.literal("edit_note"),
   set: z.strictObject({ pitchMidi: pitchMidi.optional(), lengthSteps: int(1, 64).optional() }), repeat,
 }).refine((v) => (v.noteRef !== undefined) !== (v.position !== undefined), "Specify exactly one noteRef or position")
   .refine((v) => v.set.pitchMidi !== undefined || v.set.lengthSteps !== undefined, "Specify a pitch or length");
+const tripletPosition = z.strictObject({ bar, beat: int(1, 4), substep: int(0, 3).default(0), track: melodicTrack });
+const groupRef = z.string().regex(/^t[1-9]\d{0,15}:\d{1,3}:[012]:\d{1,2}$/);
+const slotRef = z.string().regex(/^t[1-9]\d{0,15}:\d{1,3}:[012]:\d{1,2}:[123]$/);
 const operation = z.discriminatedUnion("type", [
   editNote,
+  z.strictObject({ type: z.literal("put_triplet"), position: tripletPosition, notation: z.string().trim().min(1).max(96),
+    octave: int(1, 7).default(4), replace: z.boolean().default(false), repeat }),
+  z.strictObject({ type: z.literal("resize_triplet"), groupRef, spanSteps: z.literal([1, 2, 4, 8, 16]), repeat }),
+  z.strictObject({ type: z.literal("remove_triplet"), groupRef, repeat }),
+  z.strictObject({ type: z.literal("edit_triplet_slot"), slotRef, set: z.discriminatedUnion("type", [
+    z.strictObject({ type: z.literal("rest") }),
+    z.strictObject({ type: z.literal("note"), pitchMidi: pitchMidi.optional(), velocity: z.number().min(0).max(1).optional(), tie: z.boolean().optional() }),
+  ]), breakTies: z.boolean().default(false), repeat }),
   z.strictObject({ type: z.literal("replace_notes"), bar, track, notes: z.array(scoreNote).max(128), repeat }),
   z.strictObject({ type: z.literal("transpose_notes"), bar, track: melodicTrack, semitones: int(-24, 24), repeat }),
   z.strictObject({ type: z.literal("append_empty_bars"), count: int(1, MAX_ORDER_LENGTH) }),
@@ -29,23 +40,24 @@ const operation = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("set_chip"), chip: z.enum(CHIP_ENGINES.map(({ id }) => id)) }),
 ]);
 export type EditNoteOperation = z.output<typeof editNote>;
+export type TripletOperation = Extract<z.output<typeof operation>, { type: "put_triplet" | "resize_triplet" | "remove_triplet" | "edit_triplet_slot" }>;
 
 export const tools = {
   get_song_context: {
-    description: "Read the current song and revision IDs, playback order, cursor, and actually selected score note. For a pattern reused across bars, ask which candidate occurrence to edit. Optional include: ['engines'] lists chips, licenses, and playable MIDI ranges by track.",
+    description: "Read the current song and revision IDs, playback order, cursor, and actually selected score note or triplet slot. For a pattern reused across bars, ask which candidate occurrence to edit. Optional include: ['engines'] lists chips, licenses, and playable MIDI ranges by track.",
     readOnly: true, schema: z.strictObject({ include: z.array(z.literal("engines")).max(1).optional() }),
   },
   get_notes: {
-    description: "Read notes that start in a 1-based playback bar range (up to 8 bars), optionally on one track. Use nextOffset to page. noteRef is valid only at the returned revision.",
-    readOnly: true, schema: z.strictObject({ ...scope, ...bars, track: track.optional(), offset: int(0, 8192).default(0), limit: int(1, 256).default(128) }),
+    description: "Read ordinary notes and triplet groups that start in a 1-based playback bar range (up to 8 bars), optionally on one track. Groups include three note/rest/tie slots. A page shares its limit and nextOffset across notes and triplets. References are valid only for the returned song and revision.",
+    readOnly: true, schema: z.strictObject({ ...scope, ...bars, track: track.optional(), offset: int(0, MAX_PREVIEW_BARS * (4 * 256 + 3 * 16)).default(0), limit: int(1, 256).default(128) }),
   },
   preview_edit: {
-    description: "Stage one atomic batch of score changes. edit_note targets a noteRef or onset (1-based bar and beat, substep 0..3) in the base revision, changing only pitch and/or length. A reused pattern edits only the specified bar by default. append_empty_bars and repeat_bar append to playback ORDER. replace_notes uses 0-based steps; its drum pitches are lane IDs. No changes are applied until the user approves commit_edit.",
+    description: "Stage one atomic batch of score changes. edit_note targets a noteRef or onset (1-based bar and beat, substep 0..3) in the base revision, changing only pitch and/or length. A reused pattern edits only the specified bar by default. append_empty_bars and repeat_bar append to playback ORDER. replace_notes uses 0-based steps; its drum pitches are lane IDs. put_triplet takes a position and notation like s{1 0 3} or s{1&1 3}; q/a/s/d/f specify total span, 0 is a rest, & ties adjacent equal pitches. Exactly three slots, no bar crossings. replace:true removes only fully covered ordinary notes and replaces a group at the same onset. resize_triplet/remove_triplet use groupRef. edit_triplet_slot uses slotRef; changing pitch preserves the tie chain unless breakTies:true, which detaches the slot. No changes are applied until the user approves commit_edit.",
     readOnly: false, schema: z.strictObject({ ...scope, operations: z.array(operation).min(1).max(24), audition: z.strictObject(bars).optional() }),
   },
   get_preview_details: {
-    description: "Read individual note changes and ORDER before/after for this exact preview. Use nextOffset to page; optionally filter by playback bar.",
-    readOnly: true, schema: z.strictObject({ previewId, bar: bar.optional(), offset: int(0, MAX_ORDER_LENGTH * 4 * 512).default(0), limit: int(1, 128).default(64) }),
+    description: "Read individual note and triplet changes and ORDER before/after for this exact preview. Use nextOffset to page; optionally filter by playback bar.",
+    readOnly: true, schema: z.strictObject({ previewId, bar: bar.optional(), offset: int(0, MAX_ORDER_LENGTH * 4 * 544).default(0), limit: int(1, 128).default(64) }),
   },
   analyze_harmony: {
     description: "Rank chord candidates by musical key and lead/bass evidence per playback bar. These are suggestions, not identified ground-truth chords.",
