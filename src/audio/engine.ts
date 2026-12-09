@@ -1,14 +1,7 @@
-import { type ChildProcessByStdio, execFileSync, spawn } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
+import { type ChildProcessByStdio, spawn } from "node:child_process";
 import type { Writable } from "node:stream";
-import { fileURLToPath } from "node:url";
+import { nativeAudioHelper } from "./nativeHelper.ts";
 import { ChipSynth, SAMPLE_RATE } from "./synth.ts";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PROJECT_ROOT = path.resolve(__dirname, "..", "..");
-const NATIVE_BIN = path.join(PROJECT_ROOT, "native", "chip1-audio");
-const NATIVE_SRC = path.join(PROJECT_ROOT, "native", "chip1-audio.c");
 
 export type AudioBackendKind = "coreaudio" | "ffplay" | "aplay" | "silent";
 
@@ -68,30 +61,18 @@ export class AudioEngine {
       return;
     }
 
-    this.spawnBackend(this.backends ?? this.defaultBackends(), 0);
+    if (this.backends) return this.spawnBackend(this.backends, 0);
+    // Keep time while the CoreAudio helper may still be building on first launch.
+    this.startVisualClock();
+    void this.defaultBackends().then((list) => this.spawnBackend(list, 0));
   }
 
-  private ensureNativeBinary(): boolean {
-    if (process.platform !== "darwin") return false;
-    if (fs.existsSync(NATIVE_BIN)) return true;
-    if (!fs.existsSync(NATIVE_SRC)) return false;
-    try {
-      execFileSync(
-        "clang",
-        ["-O2", "-Wall", "-framework", "AudioToolbox", "-o", NATIVE_BIN, NATIVE_SRC],
-        { stdio: "ignore" },
-      );
-      return fs.existsSync(NATIVE_BIN);
-    } catch {
-      return false;
-    }
-  }
-
-  private defaultBackends(): AudioBackendCandidate[] {
+  private async defaultBackends(): Promise<AudioBackendCandidate[]> {
     const list: AudioBackendCandidate[] = [];
     // 1. Preferred on macOS: our zero-dependency low-latency CoreAudio AudioQueue binary
-    if (this.ensureNativeBinary()) {
-      list.push({ kind: "coreaudio", label: "CoreAudio 44.1kHz", command: NATIVE_BIN, args: [] });
+    const helper = await nativeAudioHelper();
+    if (helper) {
+      list.push({ kind: "coreaudio", label: "CoreAudio 44.1kHz", command: helper, args: [] });
     }
     // 2. Fallback: ffplay (cross-platform)
     list.push({

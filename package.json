@@ -28,15 +28,15 @@
     "desktop:package": "npm run build && electron-forge package",
     "desktop:make": "npm run build && electron-forge make",
     "typecheck": "tsc -p tsconfig.json",
-    "build:audio": "clang -O2 -Wall -framework AudioToolbox -o native/chip1-audio native/chip1-audio.c",
+    "build:audio": "node src/audio/nativeHelper.ts",
     "test": "node --test test/*.test.ts",
     "prepack": "npm run build"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.5.0",
-    "tetorica-fm2612": "^0.2.49",
-    "tui": "^0.4.1",
-    "vexflow": "^5.11.0",
+    "tetorica-fm2612": "0.2.49",
+    "tui": "0.4.1",
+    "vexflow": "5.11.0",
     "zod": "4.6.7"
   },
   "devDependencies": {

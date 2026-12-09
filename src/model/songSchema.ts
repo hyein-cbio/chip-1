@@ -31,7 +31,9 @@ export class SongFormatError extends Error {
   override name = "SongFormatError";
 }
 
-const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+// Controls and invisible format characters (bidi, zero-width, soft hyphen, BOM, Unicode tags), line separators,
+// and Hangul fillers. Untrusted titles reach terminals and MCP clients, so nothing may hide in them.
+const UNSAFE_TEXT = /[\p{Cc}\p{Cf}\u2028\u2029\u115f\u1160\u3164\uffa0]/gu;
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 
 export function stripUnsafeText(value: string, keepNewlines = false): string {

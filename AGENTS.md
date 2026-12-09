@@ -8,7 +8,7 @@
 ## Build and packaging
 - `npm run build` uses `tsconfig.build.json` to transpile only `src/` from TypeScript to JavaScript in `dist/`. The installed `chip-1` command runs `dist/index.js`.
 - Edit and commit source files, not `dist/`: the generated directory is gitignored and can be rebuilt. npm still ships it via `package.json`'s `files` list, and `prepack` rebuilds it before `npm pack` or `npm publish`.
-- `npm run build:audio` is separate: it compiles the macOS CoreAudio helper. npm ships `native/chip1-audio.c`, not the generated `native/chip1-audio` binary.
+- `npm run build:audio` is separate: it compiles the macOS CoreAudio helper into `~/Library/Caches/chip-1/chip1-audio-<source hash>`, the same place the editor builds it on first launch. npm ships `native/chip1-audio.c`, never a binary; nothing is written into the package directory at runtime.
 
 ## Conventions
 - Docs are bilingual: `README.md` is English and must contain no Korean text; `README.ko.md` is the Korean translation. Keep both in sync (same sections, bullets, code blocks) and list both in `package.json` `files`.
