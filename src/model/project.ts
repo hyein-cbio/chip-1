@@ -3,42 +3,65 @@ import fs from "node:fs";
 import path from "node:path";
 import { MAX_SONG_FILE_BYTES, normalizeSong, SongFormatError } from "./songSchema.ts";
 import { overlapsTriplets, tripletsIn, validateTripletOverlaps } from "./triplets.ts";
-import { cloneSong, type ChannelId, type Note, type Pattern, type Song } from "./types.ts";
+import type { ChannelId, Note, Pattern, Song } from "./types.ts";
 
+export const MAX_UNDO_BYTES = 64 * 1024 * 1024;
+
+/**
+ * Song history as JSON snapshots: much smaller than object copies and parsed only on Undo or Redo.
+ * It keeps up to `maxDepth` steps within `maxBytes`, and always the latest step.
+ */
 export class UndoStack {
-  private past: Song[] = [];
-  private future: Song[] = [];
+  private past: string[] = [];
+  private future: string[] = [];
+  private bytes = 0;
   private maxDepth: number;
+  private maxBytes: number;
   private serial = 0;
 
   get revision(): number { return this.serial; }
 
-  constructor(maxDepth = 50) {
+  constructor(maxDepth = 50, maxBytes = MAX_UNDO_BYTES) {
     this.maxDepth = maxDepth;
+    this.maxBytes = maxBytes;
+  }
+
+  private record(stack: string[], song: Song): void {
+    const json = JSON.stringify(song);
+    stack.push(json);
+    this.bytes += json.length;
+    while (this.past.length > 1 && (this.past.length > this.maxDepth || this.bytes > this.maxBytes)) {
+      this.bytes -= this.past.shift()!.length;
+    }
+  }
+
+  private take(stack: string[]): Song | null {
+    const json = stack.pop();
+    if (json === undefined) return null;
+    this.bytes -= json.length;
+    return JSON.parse(json) as Song;
   }
 
   push(snapshot: Song): void {
     this.serial++;
-    this.past.push(cloneSong(snapshot));
-    if (this.past.length > this.maxDepth) {
-      this.past.shift();
-    }
+    for (const json of this.future) this.bytes -= json.length;
     this.future.length = 0;
+    this.record(this.past, snapshot);
   }
 
   undo(current: Song): Song | null {
-    const prev = this.past.pop();
+    const prev = this.take(this.past);
     if (!prev) return null;
     this.serial++;
-    this.future.push(cloneSong(current));
+    this.record(this.future, current);
     return prev;
   }
 
   redo(current: Song): Song | null {
-    const next = this.future.pop();
+    const next = this.take(this.future);
     if (!next) return null;
     this.serial++;
-    this.past.push(cloneSong(current));
+    this.record(this.past, current);
     return next;
   }
 
@@ -46,6 +69,7 @@ export class UndoStack {
     this.serial++;
     this.past.length = 0;
     this.future.length = 0;
+    this.bytes = 0;
   }
 
   get canUndo(): boolean {

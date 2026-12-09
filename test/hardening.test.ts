@@ -19,6 +19,7 @@ import { createBlankSong, createOverworldQuest } from "../src/model/presets.ts";
 import {
   adjustNoteLength,
   listSavedSongs,
+  UndoStack,
   loadSongFromFile,
   saveRecoveryCopy,
   saveSongToFile,
@@ -1423,6 +1424,27 @@ describe("Editing edge cases", () => {
     const file = path.join(dir, "bom.chip.json");
     fs.writeFileSync(file, "\uFEFF" + JSON.stringify(emptySong(1)));
     assert.equal(loadSongFromFile(file).title, "Test");
+  });
+});
+
+describe("Undo history", () => {
+  it("keeps independent copies within a size budget, always keeping the latest step", () => {
+    const song = emptySong(1);
+    const size = JSON.stringify(song).length;
+    const undo = new UndoStack(50, size * 2.5);
+    for (const bpm of [100, 101, 102, 103]) {
+      song.bpm = bpm;
+      undo.push(song);
+    }
+    song.bpm = 104;
+    const restored = [undo.undo(song), undo.undo(song), undo.undo(song)].map((s) => s?.bpm ?? null);
+    assert.deepEqual(restored, [103, 102, null], "only the steps that fit the budget remain");
+    const tiny = new UndoStack(50, 1);
+    tiny.push(song);
+    song.patterns[0].notes[0].push({ step: 0, pitch: 60, length: 1, velocity: 1 });
+    const previous = tiny.undo(song);
+    assert.deepEqual(previous?.patterns[0].notes[0], [], "a snapshot is unaffected by later edits");
+    assert.equal(tiny.redo(previous!)?.patterns[0].notes[0].length, 1);
   });
 });
 
