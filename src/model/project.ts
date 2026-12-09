@@ -381,8 +381,15 @@ export function listSavedSongs(dir = path.resolve("songs")): string[] {
     return fs.readdirSync(dir, { withFileTypes: true })
       .filter((entry) => entry.name.endsWith(SONG_EXT) && (entry.isFile() || entry.isSymbolicLink()))
       .map((entry) => path.join(dir, entry.name))
-      // An empty file is a name reserved by a save that never finished, not a song.
-      .filter((filePath) => fs.statSync(filePath, { throwIfNoEntry: false })?.size !== 0)
+      // An empty file is a name reserved by a save that never finished, not a song. Keep entries that cannot be
+      // inspected (a broken or unreadable link); opening one explains the problem.
+      .filter((filePath) => {
+        try {
+          return fs.statSync(filePath).size !== 0;
+        } catch {
+          return true;
+        }
+      })
       .sort();
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];

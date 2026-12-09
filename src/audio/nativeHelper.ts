@@ -31,7 +31,8 @@ export async function nativeAudioHelper(cacheDir = defaultHelperCacheDir()): Pro
     await fs.rename(tmp, binary);
     return binary;
   } catch {
-    await fs.rm(tmp, { force: true });
+    // A failed cleanup must not keep the editor from falling back to another player.
+    await fs.rm(tmp, { force: true }).catch(() => {});
     return null;
   }
 }

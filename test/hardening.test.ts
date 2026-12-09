@@ -1259,6 +1259,30 @@ describe("Durable files", () => {
     assert.deepEqual(listSavedSongs(dir), [saved]);
   });
 
+  it("writes chunk lists in order, including views with an offset", (t) => {
+    const dir = tmpDir("chip1-chunks-");
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const target = path.join(dir, "out.bin");
+    const bytes = Uint8Array.from({ length: 16 }, (_, i) => i);
+    writeFileAtomic(target, [Buffer.from("head"), bytes.subarray(5, 9)]);
+    assert.deepEqual([...fs.readFileSync(target)], [...Buffer.from("head"), 5, 6, 7, 8]);
+  });
+
+  it("still lists readable songs when another entry cannot be inspected", { skip: process.platform === "win32" || process.getuid?.() === 0 }, (t) => {
+    const dir = tmpDir("chip1-unreadable-");
+    const locked = path.join(dir, "locked");
+    t.after(() => {
+      fs.chmodSync(locked, 0o700);
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+    const saved = saveSongToFile(emptySong(), dir).filePath;
+    fs.mkdirSync(locked);
+    fs.writeFileSync(path.join(locked, "song.chip.json"), "{}");
+    fs.symlinkSync(path.join(locked, "song.chip.json"), path.join(dir, "linked.chip.json"));
+    fs.chmodSync(locked, 0o000);
+    assert.deepEqual(listSavedSongs(dir), [path.join(dir, "linked.chip.json"), saved]);
+  });
+
   it("leaves the song's chip unchanged when its driver cannot load", async (t) => {
     const song = emptySong(1);
     song.chip = "sid";

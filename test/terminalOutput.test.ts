@@ -119,6 +119,7 @@ describe("CLI options", () => {
       [["--chip", "nope"], /--chip requires one of: nes,/],
       [["--preset", "nope"], /--preset requires one of: overworld,/],
       [["a.chip.json", "b.chip.json"], /Open one song file at a time/],
+      [["--export-score", "same.out", "--export-wav", "same.out"], /need different files/],
     ] as const) {
       const result = cli(home, ...args);
       assert.equal(result.status, 1, args.join(" "));

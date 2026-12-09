@@ -66,6 +66,9 @@ export async function runEditorCli(args: string[]): Promise<void> {
   const [filePath] = positionals;
   const exportScorePath = values["export-score"];
   const exportWavPath = values["export-wav"];
+  if (exportScorePath !== undefined && exportWavPath !== undefined && sameFile(exportScorePath, exportWavPath)) {
+    return fail(m.sameExportTarget(exportWavPath));
+  }
   for (const target of [exportScorePath, exportWavPath]) {
     // An export must never replace the song it was made from, or any other song file.
     if (target !== undefined && (/\.chip\.json$/i.test(target) || (filePath !== undefined && sameFile(target, filePath)))) {

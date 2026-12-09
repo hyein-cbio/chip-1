@@ -33,6 +33,7 @@ Sound engine IDs: ${CHIP_ENGINES.map(({ id }) => id).join(", ")}`,
     invalidChip: (ids: readonly string[]) => `--chip requires one of: ${ids.join(", ")}.`,
     invalidPreset: (ids: readonly string[]) => `--preset requires one of: ${ids.join(", ")}.`,
     exportOverSong: (target: string) => `Not exporting over a song file: ${target}`,
+    sameExportTarget: (target: string) => `--export-score and --export-wav need different files: ${target}`,
     exportedScore: (title: string, chip: string, filePath: string, bars: number, kilobytes: number, audio: boolean) =>
       `Exported Web Score "${title}" [${chip}] -> ${filePath} (${bars} bars, ${kilobytes} KB${audio ? ", embedded audio" : ""})`,
     exportedWav: (title: string, chip: string, filePath: string, seconds: number, kilobytes: number) =>

@@ -247,6 +247,22 @@ it("takes over a socket that an editor left behind when it was killed", { skip: 
   assert.ok((await callEditor(name, "get_song_context", {}, signal())).ok);
 });
 
+it("lets only one of two editors starting together take over an abandoned socket", { skip: process.platform === "win32", timeout: 10_000 }, async (t) => {
+  const name = randomUUID().slice(0, 24);
+  const address = endpoint(name, true);
+  spawnSync(process.execPath, ["-e",
+    `require("node:net").createServer().listen(${JSON.stringify(address)}, () => process.kill(process.pid, "SIGKILL"))`]);
+  const controller = createChip1App({ initialSong: songWithRepeat(), headlessAudio: true });
+  t.after(() => controller.dispose());
+  const results = await Promise.allSettled([listenForMcp(name, controller.mcp), listenForMcp(name, controller.mcp)]);
+  for (const result of results) if (result.status === "fulfilled") t.after(result.value);
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+  const rejected = results.find((result) => result.status === "rejected");
+  assert.ok(rejected && code("SESSION_IN_USE")(rejected.reason));
+  assert.ok((await callEditor(name, "get_song_context", {}, signal())).ok);
+  assert.equal(fs.existsSync(`${address}.lock`), false);
+});
+
 it("builds four Blank Canvas bars, proposes bass, and reviews and auditions a selected-note batch before one Undo", async (t) => {
   const song = createBlankSong();
   song.chip = "dsp";

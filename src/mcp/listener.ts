@@ -1,4 +1,4 @@
-import { lstatSync, unlinkSync } from "node:fs";
+import { closeSync, lstatSync, openSync, rmSync, unlinkSync } from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
 import { EditorSession, type EditorMcpHooks } from "./editor.ts";
 import { endpoint, onceLine, REQUEST_LIMIT, RESPONSE_LIMIT, TIMEOUT, toolFailure, type ToolReply } from "./local.ts";
@@ -14,6 +14,24 @@ function connectionRefused(address: string): Promise<boolean> {
     socket.once("error", err => resolve((err as NodeJS.ErrnoException).code === "ECONNREFUSED"));
     socket.setTimeout(500, () => { socket.destroy(); resolve(false); });
   });
+}
+
+const STALE_LOCK_MS = 10_000;
+
+/** Creates a lock file, replacing one that a process left behind long ago. A reclaim holds it for under a second. */
+function takeLock(lock: string): boolean {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      closeSync(openSync(lock, "wx", 0o600));
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      const held = lstatSync(lock, { throwIfNoEntry: false });
+      if (held && Date.now() - held.mtimeMs < STALE_LOCK_MS) return false;
+      rmSync(lock, { force: true });
+    }
+  }
+  return false;
 }
 
 export async function listenForMcp(name: string, hooks: EditorMcpHooks): Promise<() => void> {
@@ -53,14 +71,24 @@ export async function listenForMcp(name: string, hooks: EditorMcpHooks): Promise
     server.listen(address, () => { server.off("error", reject); resolve(); });
   });
   const occupied = () => fail("SESSION_IN_USE", "This MCP session name is occupied. Start the editor with another name.");
+  const abandoned = async () => {
+    const node = lstatSync(address, { throwIfNoEntry: false });
+    return !!node?.isSocket() && node.uid === process.getuid?.() && await connectionRefused(address);
+  };
   await listen().catch(async err => {
     if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE") throw err;
-    const node = lstatSync(address, { throwIfNoEntry: false });
-    if (!node?.isSocket() || node.uid !== process.getuid?.() || !await connectionRefused(address)) occupied();
-    // Only this user can add entries to the private directory, and nothing answers here:
-    // an editor that ended without closing its server left the socket behind.
-    unlinkSync(address);
-    await listen().catch(occupied);
+    if (!await abandoned()) occupied();
+    // Only this user can add entries to the private directory, and nothing answers here: an editor that ended
+    // without closing its server left the socket. The lock keeps two starting editors from both replacing it.
+    const lock = `${address}.lock`;
+    if (!takeLock(lock)) occupied();
+    try {
+      if (!await abandoned()) occupied();
+      unlinkSync(address);
+      await listen().catch(occupied);
+    } finally {
+      rmSync(lock, { force: true });
+    }
   });
   // Node removes the socket file when its owning server closes.
   server.on("error", () => stop());

@@ -34,6 +34,7 @@ export const ko = {
     invalidChip: (ids) => `--chip에는 다음 중 하나를 지정하세요: ${ids.join(", ")}`,
     invalidPreset: (ids) => `--preset에는 다음 중 하나를 지정하세요: ${ids.join(", ")}`,
     exportOverSong: (target) => `곡 파일 위에는 내보내지 않습니다: ${target}`,
+    sameExportTarget: (target) => `--export-score와 --export-wav에는 서로 다른 파일을 지정하세요: ${target}`,
     exportedScore: (title, chip, filePath, bars, kilobytes, audio) =>
       `웹 악보 내보내기 완료: "${title}" [${chip}] -> ${filePath} (${bars}마디, ${kilobytes} KB${audio ? ", 오디오 포함" : ""})`,
     exportedWav: (title, chip, filePath, seconds, kilobytes) =>
