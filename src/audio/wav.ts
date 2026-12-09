@@ -1,6 +1,5 @@
-import fs from "node:fs";
 import path from "node:path";
-import { slugifyTitle, writeFileAtomic } from "../model/project.ts";
+import { slugifyTitle, writeExportFile } from "../model/project.ts";
 import { cloneSong, type Song } from "../model/types.ts";
 import { ChipSynth, type PlayMode, SAMPLE_RATE } from "./synth.ts";
 
@@ -128,8 +127,7 @@ export async function renderSongToPcmWithChip(
   }
 }
 
-export function encodeWav(pcm: Int16Array, sampleRate = SAMPLE_RATE, channels = 2): Buffer {
-  const dataBytes = pcm.byteLength;
+export function wavHeader(dataBytes: number, sampleRate = SAMPLE_RATE, channels = 2): Buffer {
   const header = Buffer.alloc(44);
   header.write("RIFF", 0);
   header.writeUInt32LE(36 + dataBytes, 4);
@@ -144,33 +142,13 @@ export function encodeWav(pcm: Int16Array, sampleRate = SAMPLE_RATE, channels = 
   header.writeUInt16LE(16, 34);
   header.write("data", 36);
   header.writeUInt32LE(dataBytes, 40);
-
-  const body = Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength);
-  return Buffer.concat([header, body]);
+  return header;
 }
 
-function writeWavFile(title: string, pcm: Int16Array, options: ExportWavOptions) {
-  const wav = encodeWav(pcm, SAMPLE_RATE, 2);
-  const outDir = options.dir ?? path.resolve("exports");
-  const filePath = options.outputPath ?? path.join(outDir, `${slugifyTitle(title)}.wav`);
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const replaced = fs.existsSync(filePath);
-  writeFileAtomic(filePath, wav);
-  return {
-    filePath,
-    durationSec: pcm.length / 2 / SAMPLE_RATE,
-    bytes: wav.byteLength,
-    replaced,
-  };
-}
+const pcmBytes = (pcm: Int16Array) => new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
 
-export function exportSongToWav(song: Song, options: ExportWavOptions = {}) {
-  const pcm = renderSongToPcm(song, {
-    mode: options.mode ?? "song",
-    patternIndex: options.patternIndex,
-    loops: options.loops ?? 1,
-  });
-  return writeWavFile(song.title, pcm, options);
+export function encodeWav(pcm: Int16Array, sampleRate = SAMPLE_RATE, channels = 2): Buffer {
+  return Buffer.concat([wavHeader(pcm.byteLength, sampleRate, channels), pcmBytes(pcm)]);
 }
 
 export async function exportSongToWavWithChip(song: Song, options: ExportWavOptions = {}) {
@@ -180,5 +158,8 @@ export async function exportSongToWavWithChip(song: Song, options: ExportWavOpti
     patternIndex: options.patternIndex,
     loops: options.loops ?? 1,
   });
-  return writeWavFile(title, pcm, options);
+  const filePath = options.outputPath ?? path.join(options.dir ?? path.resolve("exports"), `${slugifyTitle(title)}.wav`);
+  // Write the header and the PCM in place instead of copying a long render into one buffer.
+  const replaced = writeExportFile(filePath, [wavHeader(pcm.byteLength), pcmBytes(pcm)]);
+  return { filePath, durationSec: pcm.length / 2 / SAMPLE_RATE, bytes: 44 + pcm.byteLength, replaced };
 }

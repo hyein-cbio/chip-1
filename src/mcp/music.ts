@@ -1,13 +1,13 @@
 import { foldMidiToChipRange, getChipPitchRange } from "../audio/chipDriver.ts";
 import { MAX_NOTE_LENGTH, MAX_NOTES_PER_CHANNEL } from "../model/songSchema.ts";
-import { NOTE_NAMES, SCALE_MAP } from "../model/theory.ts";
+import { mod, NOTE_NAMES, SCALE_MAP } from "../model/theory.ts";
 import { patternHasEvents, setTriplets, spansOverlap, TripletError, tripletRuns, tripletsIn, validateTripletOverlaps } from "../model/triplets.ts";
 import { createEmptyPattern, MAX_ORDER_LENGTH, MAX_PATTERNS, STEPS_PER_PATTERN, type ChannelId, type Note, type Pattern, type Song, type TripletGroup } from "../model/types.ts";
 import { trackId, tracks } from "./scoreAddress.ts";
 import { fail, MAX_PREVIEW_BARS, type EditNoteOperation, type ToolInput } from "./tools.ts";
 
 const STEPS = STEPS_PER_PATTERN;
-const pc = (pitch: number) => ((pitch % 12) + 12) % 12;
+const pc = (pitch: number) => mod(pitch, 12);
 const compare = (a: Note, b: Note) => a.step - b.step || a.pitch - b.pitch;
 export interface BarRange { fromBar: number; toBar: number }
 export interface Lane { bar: number; channel: ChannelId }
@@ -213,7 +213,7 @@ const noteKey = (n: Note) => `${n.step}:${n.pitch}:${n.length}:${n.velocity}`;
 
 function wrappedOrderBar(song: Song, bar: number): number {
   const count = song.order.length;
-  return ((bar - 1) % count + count) % count + 1;
+  return mod(bar - 1, count) + 1;
 }
 
 function overlaps(

@@ -52,7 +52,7 @@ import {
   stampRhythmOnEvent,
 } from "../model/rhythmPass.ts";
 import { overlapsTriplets, setTriplets, TripletError, tripletsIn } from "../model/triplets.ts";
-import { clamp, keyScaleLabel, midiToName } from "../model/theory.ts";
+import { clamp, keyScaleLabel, midiToName, mod } from "../model/theory.ts";
 import {
   BASS_STYLES,
   CHIP_ENGINE_MAP,
@@ -946,7 +946,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       return;
     }
     state.undo.push(before);
-    state.song.rootNote = ((state.song.rootNote + semitones) % 12 + 12) % 12;
+    state.song.rootNote = mod(state.song.rootNote + semitones, 12);
     state.synth.setSong(state.song);
     state.penRefMidi = clamp(state.penRefMidi + semitones, 24, 96);
     if (state.activeChannel !== 3) {

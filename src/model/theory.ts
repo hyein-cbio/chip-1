@@ -24,12 +24,17 @@ export const SCALE_MAP: Record<ScaleId, ScaleDef> = Object.fromEntries(
   SCALES.map((s) => [s.id, s]),
 ) as Record<ScaleId, ScaleDef>;
 
+/** The non-negative remainder, for pitch classes and looping positions. */
+export function mod(value: number, n: number): number {
+  return ((value % n) + n) % n;
+}
+
 export function midiToFreq(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
 export function midiToName(midi: number): string {
-  const note = NOTE_NAMES[((midi % 12) + 12) % 12];
+  const note = NOTE_NAMES[mod(midi, 12)];
   const octave = Math.floor(midi / 12) - 1;
   return `${note}${octave}`;
 }
@@ -50,12 +55,12 @@ export function nameToMidi(name: string): number {
 export function isPitchInScale(midi: number, rootNote: number, scaleId: ScaleId): boolean {
   if (scaleId === "chromatic") return true;
   const intervals = SCALE_MAP[scaleId].intervals;
-  const rel = ((midi - rootNote) % 12 + 12) % 12;
+  const rel = mod(midi - rootNote, 12);
   return intervals.includes(rel);
 }
 
 export function isRootPitch(midi: number, rootNote: number): boolean {
-  return ((midi - rootNote) % 12 + 12) % 12 === 0;
+  return mod(midi - rootNote, 12) === 0;
 }
 
 /**
@@ -79,7 +84,7 @@ export function getVisiblePitches(
 }
 
 export function keyScaleLabel(rootNote: number, scaleId: ScaleId): string {
-  const root = NOTE_NAMES[((rootNote % 12) + 12) % 12];
+  const root = NOTE_NAMES[mod(rootNote, 12)];
   return `${root} ${SCALE_MAP[scaleId].name}`;
 }
 

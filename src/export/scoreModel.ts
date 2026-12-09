@@ -1,5 +1,5 @@
 import { formatRelativeDegree, midiToRelativeDegree } from "../model/notation.ts";
-import { keyScaleLabel, midiToName } from "../model/theory.ts";
+import { keyScaleLabel, midiToName, mod } from "../model/theory.ts";
 import { type ChannelId, chipEngineInfo, type ScaleId, type Song } from "../model/types.ts";
 
 export type VexDuration = "w" | "hd" | "h" | "qd" | "q" | "8d" | "8" | "16";
@@ -93,7 +93,7 @@ export function keySignatureForSong(
   rootNote: number,
   scale: ScaleId,
 ): { vexKey: string; preferFlats: boolean } {
-  const r = Number.isFinite(rootNote) ? ((Math.round(rootNote) % 12) + 12) % 12 : 0;
+  const r = Number.isFinite(rootNote) ? mod(Math.round(rootNote), 12) : 0;
   switch (scale) {
     case "minor":
     case "pentMin":
@@ -126,7 +126,7 @@ const SHARP_VEX_NAMES = ["c", "c#", "d", "d#", "e", "f", "f#", "g", "g#", "a", "
 const FLAT_VEX_NAMES = ["c", "db", "d", "eb", "e", "f", "gb", "g", "ab", "a", "bb", "b"] as const;
 
 export function midiToVexKey(midi: number, preferFlats: boolean): string {
-  const pc = ((midi % 12) + 12) % 12;
+  const pc = mod(midi, 12);
   const oct = Math.floor(midi / 12) - 1;
   const name = preferFlats ? FLAT_VEX_NAMES[pc] : SHARP_VEX_NAMES[pc];
   return `${name}/${oct}`;

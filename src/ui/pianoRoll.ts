@@ -5,7 +5,7 @@ import { canMoveNote, findNoteAt, toggleNoteInPattern } from "../model/project.t
 import { findGlobalEventIndex } from "../model/rhythmPass.ts";
 import { overlapsTriplets, tripletsIn } from "../model/triplets.ts";
 import { currentTriplet, selectTripletSlot } from "./tripletEditing.ts";
-import { isPitchInScale, isRootPitch, midiToName } from "../model/theory.ts";
+import { isPitchInScale, isRootPitch, midiToName, mod } from "../model/theory.ts";
 import { CHIP_ENGINE_MAP, DRUM_LANES, type ChannelId } from "../model/types.ts";
 import { drawScoreRibbon, scoreRibbonRows } from "./scoreRibbon.ts";
 import {
@@ -86,7 +86,7 @@ export function handlePianoNoteDrag(
 }
 
 function isBlackKey(midi: number): boolean {
-  const n = ((midi % 12) + 12) % 12;
+  const n = mod(midi, 12);
   return n === 1 || n === 3 || n === 6 || n === 8 || n === 10;
 }
 

@@ -1,5 +1,5 @@
 import { setTriplets, TripletError, validateTriplet, validateTripletOverlaps } from "./triplets.ts";
-import { SCALE_MAP } from "./theory.ts";
+import { mod, SCALE_MAP } from "./theory.ts";
 import {
   BASS_STYLES,
   type ChannelConfig,
@@ -46,7 +46,7 @@ export function sanitizeText(value: unknown, fallback: string, maxLength: number
   return clean ? Array.from(clean).slice(0, maxLength).join("").trim() : fallback;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -204,7 +204,7 @@ export function normalizeSong(raw: unknown): Song {
     chip: isChipEngineId(raw.chip) ? raw.chip : "nes",
     bpm: clampInt(raw.bpm, 60, 240, 120),
     swing: clampNumber(raw.swing, 0, 0.35, 0),
-    rootNote: root === null ? 0 : ((Math.round(root) % 12) + 12) % 12,
+    rootNote: root === null ? 0 : mod(Math.round(root), 12),
     scale:
       typeof raw.scale === "string" && Object.hasOwn(SCALE_MAP, raw.scale)
         ? (raw.scale as ScaleId)

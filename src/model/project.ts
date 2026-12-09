@@ -204,7 +204,7 @@ function syncDirectory(dir: string): void {
 
 export function writeFileAtomic(
   target: string,
-  data: string | Uint8Array,
+  data: string | Uint8Array | readonly Uint8Array[],
   shouldReplace?: () => boolean,
 ): boolean {
   const tmp = `${target}.${process.pid}.${crypto.randomBytes(8).toString("hex")}.tmp`;
@@ -214,7 +214,8 @@ export function writeFileAtomic(
   try {
     try {
       if (mode !== undefined) fs.fchmodSync(fd, mode & 0o777);
-      fs.writeFileSync(fd, data);
+      // A file descriptor writes at its position, so chunks follow each other without being joined first.
+      for (const chunk of typeof data === "string" || data instanceof Uint8Array ? [data] : data) fs.writeFileSync(fd, chunk);
       // Flush the bytes before the rename publishes them, so a crash cannot leave an empty file.
       fs.fsyncSync(fd);
     } catch (err) {
@@ -235,6 +236,14 @@ export function writeFileAtomic(
     fs.rmSync(tmp, { force: true });
     throw err;
   }
+}
+
+/** Writes an export, replacing an earlier one, and reports whether it replaced a file. */
+export function writeExportFile(filePath: string, data: string | Uint8Array | readonly Uint8Array[]): boolean {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const replaced = fs.existsSync(filePath);
+  writeFileAtomic(filePath, data);
+  return replaced;
 }
 
 export function reserveUniquePath(dir: string, base: string, ext: string): string {

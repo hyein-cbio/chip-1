@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { SAMPLE_RATE } from "../audio/synth.ts";
 import { encodeWav, renderSongToPcmWithChip } from "../audio/wav.ts";
-import { slugifyTitle, writeFileAtomic } from "../model/project.ts";
+import { slugifyTitle, writeExportFile } from "../model/project.ts";
 import type { Song } from "../model/types.ts";
 import { buildQuantizedScore, type QuantizedScore } from "./scoreModel.ts";
 
@@ -1140,9 +1140,7 @@ export async function exportSongToWebScore(
     ? path.resolve(options.outputPath)
     : path.join(outDir, `${slug}.score.html`);
 
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const replaced = fs.existsSync(filePath);
-  writeFileAtomic(filePath, html);
+  const replaced = writeExportFile(filePath, html);
 
   return {
     filePath,

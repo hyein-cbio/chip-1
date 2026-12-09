@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync, mkdtempSync, readlinkSync, renameSync, rmdirSync,
 import { createConnection, type Socket } from "node:net";
 import { userInfo } from "node:os";
 import path from "node:path";
+import { isRecord } from "../model/songSchema.ts";
 import { validSessionName } from "./sessionName.ts";
 import { EditError, fail } from "./tools.ts";
 
@@ -10,10 +11,6 @@ export const REQUEST_LIMIT = 256 * 1024;
 export const RESPONSE_LIMIT = 512 * 1024;
 export const TIMEOUT = 67_000;
 export type ToolReply = { ok: true; data: object } | { ok: false; code: string; message: string };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 function isToolReply(value: unknown): value is ToolReply {
   if (!isRecord(value)) return false;

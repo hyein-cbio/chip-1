@@ -1,3 +1,4 @@
+import { mod } from "./theory.ts";
 import { STEPS_PER_PATTERN, type ChannelId, type Pattern, type Song, type TripletGroup, type TripletSlot } from "./types.ts";
 
 export const TRIPLET_SPANS = [1, 2, 4, 8, 16] as const;
@@ -72,7 +73,7 @@ export function validateTripletOverlaps(song: Song): void {
           const location = `${wrap ? "Bar" : "Pattern"} ${bar + 1}, track ${channel + 1}, step ${group.step + 1}`;
           // Ordinary notes can sustain up to four bars. Also check the previous playback cycle.
           for (let back = 0; back <= 4 && (wrap || back <= bar); back++) {
-            const from = sequence[((bar - back) % sequence.length + sequence.length) % sequence.length];
+            const from = sequence[mod(bar - back, sequence.length)];
             if (song.patterns[from].notes[channel].some(note =>
               spansOverlap(group.step, group.spanSteps, note.step - back * STEPS_PER_PATTERN, note.length))) {
               throw new TripletError(`${location}: triplet overlaps a note`);

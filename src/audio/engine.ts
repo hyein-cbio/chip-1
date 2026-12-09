@@ -267,13 +267,6 @@ export class AudioEngine {
     this.pumpTimer = setTimeout(tick, stepMs);
   }
 
-  /** For deterministic test advancement in headless mode */
-  public advanceMs(ms: number): void {
-    const frames = Math.max(1, Math.round((ms / 1000) * SAMPLE_RATE));
-    const tmp = new Int16Array(frames * 2);
-    this.synth.renderBlock(tmp, frames);
-  }
-
   public canAudition(): boolean {
     return this.running && this.child !== null && !this.child.killed && !this.child.stdin.destroyed &&
       !this.synth.getPlaybackState().playing;

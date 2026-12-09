@@ -1,5 +1,5 @@
 import { MAX_NOTE_LENGTH } from "./songSchema.ts";
-import { clamp, isPitchInScale, midiToName, SCALE_MAP } from "./theory.ts";
+import { clamp, isPitchInScale, midiToName, mod, SCALE_MAP } from "./theory.ts";
 import { TRIPLET_KEYS, TRIPLET_SPANS } from "./triplets.ts";
 import { DRUM_LANES, type ChannelId, type Note, type ScaleId, type TripletGroup } from "./types.ts";
 
@@ -142,7 +142,7 @@ export function midiToRelativeDegree(
   scale: ScaleId,
 ): { degree: number; accidental: -1 | 0 | 1 } {
   const intervals = getDiatonicIntervals(scale);
-  const rel = (((midi - rootNote) % 12) + 12) % 12;
+  const rel = mod(midi - rootNote, 12);
 
   const exactIdx = intervals.indexOf(rel);
   if (exactIdx >= 0) {
@@ -199,7 +199,7 @@ export function resolveRelativeDegreePitch(
   if (degree < 1 || degree > 7) return null;
   const intervals = getDiatonicIntervals(scale);
   const semiOffset = intervals[degree - 1] + accidental;
-  const targetPc = (((rootNote + semiOffset) % 12) + 12) % 12;
+  const targetPc = mod(rootNote + semiOffset, 12);
 
   // First note (no previous note): place in baseOctave (shifted by relation if explicitly requested)
   if (prevMidi === null) {
@@ -209,7 +209,7 @@ export function resolveRelativeDegreePitch(
     return clamp(midi, 24, 96);
   }
 
-  const prevPc = ((prevMidi % 12) + 12) % 12;
+  const prevPc = mod(prevMidi, 12);
 
   if (relation === "auto" || relation === "same") {
     // Nearest pitch matching targetPc within [-6, +6] semitones:

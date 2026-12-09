@@ -11,7 +11,7 @@ import { foldMidiToChipRange, getChipPitchRange } from "../src/audio/chips.ts";
 import { AudioEngine } from "../src/audio/engine.ts";
 import { nativeAudioHelper } from "../src/audio/nativeHelper.ts";
 import { ChipSynth, SAMPLE_RATE } from "../src/audio/synth.ts";
-import { renderSongToPcm, renderSongToPcmWithChip } from "../src/audio/wav.ts";
+import { encodeWav, exportSongToWavWithChip, renderSongToPcm, renderSongToPcmWithChip } from "../src/audio/wav.ts";
 import { buildQuantizedScore } from "../src/export/scoreModel.ts";
 import { buildWebScoreHtml } from "../src/export/webScore.ts";
 import { channelToMml, parseMmlToNotes } from "../src/model/notation.ts";
@@ -369,6 +369,16 @@ describe("Web Score export security", () => {
 });
 
 describe("Audio export", () => {
+  it("writes the WAV header and PCM as one file without joining them in memory", async (t) => {
+    const dir = tmpDir("chip1-wav-chunks-");
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const song = emptySong(1);
+    song.patterns[0].notes[0] = [{ step: 0, pitch: 64, length: 4, velocity: 1 }];
+    const res = await exportSongToWavWithChip(song, { dir });
+    assert.deepEqual(fs.readFileSync(res.filePath), encodeWav(await renderSongToPcmWithChip(song)));
+    assert.equal(res.bytes, fs.statSync(res.filePath).size);
+  });
+
   it("does not replay the first downbeat after the song ends", async () => {
     const song = emptySong(2);
     song.patterns[0].notes[3].push({ step: 0, pitch: 7, length: 1, velocity: 1 });
