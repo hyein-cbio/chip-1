@@ -330,6 +330,138 @@ describe("CHIP-1 TUI Handwritten Pen Mode & Multi-Chip UI (createTestApp)", () =
     assert.equal(ctrl.state.cursorStep, 0);
   });
 
+  it("keeps editor keys and modal mouse isolation when using TUI toolbar controls", (t) => {
+    const ctrl = createChip1App({ initialSong: createBlankSong(), locale: "ko", headlessAudio: true });
+    t.after(() => ctrl.dispose());
+    const app = createTestApp({ ...ctrl.options, columns: 136, rows: 34 });
+    const click = (label: string) => {
+      const at = app.find(label);
+      assert.ok(at, label);
+      app.click(at.x, at.y);
+    };
+
+    const initialLock = ctrl.state.scaleLock;
+    click(initialLock ? "[LOCK]" : "[CHRO]");
+    assert.equal(ctrl.state.scaleLock, !initialLock);
+    app.press("ctrl+l");
+    assert.equal(ctrl.state.scaleLock, initialLock);
+
+    const initialGhosts = ctrl.state.showGhostNotes;
+    click(initialGhosts ? "GHOST:ON" : "GHOST:OFF");
+    assert.equal(ctrl.state.showGhostNotes, !initialGhosts);
+    assert.equal(ctrl.state.statusText, ctrl.state.messages.status.ghostNotesChanged(!initialGhosts));
+    app.press("tab");
+    assert.equal(ctrl.state.activeChannel, 1);
+    app.press("shift+tab");
+    assert.equal(ctrl.state.activeChannel, 0);
+    app.press("space");
+    assert.equal(ctrl.state.synth.getPlaybackState().playing, true);
+    assert.equal(ctrl.state.showGhostNotes, !initialGhosts);
+    app.press("space");
+
+    click("[KO]");
+    assert.equal(ctrl.state.dialog, "language");
+    click("▶ PLAY"); // Behind the dialog, but outside its visible box.
+    assert.equal(ctrl.state.dialog, "language");
+    assert.equal(ctrl.state.synth.getPlaybackState().playing, false);
+    app.press("escape");
+    click("▶ PLAY");
+    assert.equal(ctrl.state.synth.getPlaybackState().playing, true);
+  });
+
+  it("snaps the Swing slider only on a gesture that starts on its track", (t) => {
+    const song = createBlankSong();
+    song.swing = 0.273; // A valid saved value outside the five UI stops.
+    const ctrl = createChip1App({ initialSong: song, headlessAudio: true });
+    t.after(() => ctrl.dispose());
+    const app = createTestApp({ ...ctrl.options, columns: 78, rows: 24 });
+    const label = app.find("SWING");
+    const readout = app.find("27.3%");
+    assert.ok(label && readout && label.y === readout.y);
+    const y = label.y;
+    const left = label.x + "SWING ".length;
+    const right = readout.x - 2;
+    const report = (code: number, x: number, end = "M") => `\x1b[<${code};${x + 1};${y + 1}${end}`;
+    assert.equal(ctrl.isDirty(), false);
+    app.input(report(32, left) + report(0, left, "m"));
+    assert.equal(song.swing, 0.273, "a drag entering from outside the slider must not change swing");
+
+    app.input(report(0, left));
+    assert.equal(song.swing, 0);
+    for (const [index, swing] of [0.04, 0.08, 0.14, 0.2].entries()) {
+      app.input(report(32, left + Math.round((right - left) * (index + 1) / 4)));
+      assert.equal(song.swing, swing);
+    }
+    app.input(report(0, right, "m") + report(32, left));
+    assert.equal(song.swing, 0.2, "release ends the slider gesture");
+    app.press("tab");
+    assert.equal(ctrl.state.activeChannel, 1);
+    assert.equal(song.swing, 0.2);
+  });
+
+  it("selects mixer tabs without redirecting editor arrows or mix switches", (t) => {
+    const song = createBlankSong();
+    const ctrl = createChip1App({ initialSong: song, headlessAudio: true });
+    t.after(() => ctrl.dispose());
+    const app = createTestApp({ ...ctrl.options, columns: 62, rows: 18 });
+    const lead = app.find("[M]");
+    const bass = app.find(`F3 ${song.channels[2].name}`);
+    assert.ok(lead && bass);
+    app.click(bass.x, bass.y);
+    assert.equal(ctrl.state.activeChannel, 2);
+    assert.ok(app.find(`▸F3 ${song.channels[2].name}`));
+    assert.equal(ctrl.isDirty(), false);
+    app.type("v");
+    app.press("right");
+    assert.equal(ctrl.state.activeChannel, 2);
+    assert.equal(ctrl.state.cursorStep, 1);
+    app.click(lead.x, lead.y);
+    assert.equal(song.channels[0].muted, true);
+    assert.equal(ctrl.state.activeChannel, 2);
+    app.press("tab");
+    assert.equal(ctrl.state.activeChannel, 3);
+    app.press("f1");
+    assert.equal(ctrl.state.activeChannel, 0);
+    assert.ok(app.find(`▸F1 ${song.channels[0].name}`));
+  });
+
+  it("folds song groups without editing and opens a saved leaf only after approval", (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chip1-song-tree-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const saved = createBlankSong();
+    saved.title = "Tree Test Song";
+    const { filePath } = saveSongToFile(saved, dir);
+    const ctrl = createChip1App({ initialSong: createBlankSong(), headlessAudio: true, saveDir: dir });
+    t.after(() => ctrl.dispose());
+    const app = createTestApp({ ...ctrl.options, columns: 62, rows: 19 });
+    app.type("1");
+    const draft = structuredClone(ctrl.state.song);
+    app.input("\x0f"); // Ctrl+O through the real terminal key parser.
+    assert.equal(ctrl.state.dialog, "songs");
+    const presets = app.find("Built-in presets");
+    assert.ok(presets);
+    app.click(presets.x, presets.y);
+    assert.equal(app.find("Overworld Quest · NES"), null, "clicking the branch label folds it");
+    app.press("end"); // Highlight the saved song, but don't load it.
+    const file = app.find(`♪ Saved: ${path.basename(filePath)}`);
+    assert.ok(file);
+    app.press("left"); // Move to parent, then collapse it with Enter.
+    app.press("enter");
+    assert.equal(app.find(`♪ Saved: ${path.basename(filePath)}`), null);
+    assert.equal(ctrl.state.dialog, "songs");
+    assert.deepEqual(ctrl.state.song, draft);
+    app.press("right");
+    app.press("right");
+    app.press("enter");
+    assert.equal(ctrl.state.dialog, "unsaved");
+    assert.deepEqual(ctrl.state.song, draft);
+    app.press("down");
+    app.press("enter"); // Discard the draft and complete the requested open.
+    assert.equal(ctrl.state.dialog, null);
+    assert.deepEqual(ctrl.state.song, saved);
+    assert.equal(ctrl.isDirty(), false);
+  });
+
   it("supports handwritten sheet-music pen entry (C-B, durations, sharp/flat, tie, rest, drums, MML, chips)", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "chip1-ui-"));
     try {

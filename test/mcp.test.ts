@@ -67,6 +67,13 @@ it("stages a single note for one playback occurrence, asks approval, and makes o
   assert.equal(controller.state.song.patterns.length, 1);
   assert.equal(controller.isDirty(), false);
 
+  const interrupted = assert.rejects(run("commit_edit", { previewId: preview.previewId }), code("NOT_APPROVED"));
+  assert.ok(app.find("MCP edit review"));
+  app.input("\x03"); // Ctrl+C belongs to the review dialog, not the editor or terminal.
+  await interrupted;
+  assert.equal(controller.state.dialog, null);
+  assert.equal(controller.isDirty(), false);
+
   const accepted = run("commit_edit", { previewId: preview.previewId });
   assert.ok(app.find("Apply without saving"));
   app.press("down");

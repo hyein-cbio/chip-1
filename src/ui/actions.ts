@@ -18,6 +18,7 @@ export function toggleChannelMix(state: AppState, id: ChannelId, control: "muted
 
 export function selectChannel(state: AppState, id: ChannelId): void {
   state.activeChannel = id;
+  state.noteDrag = null;
   state.lastWrittenStep = null;
   state.penRelation = "auto";
   state.rhythmRestAnchor = null;
@@ -52,6 +53,11 @@ export function togglePlayMode(state: AppState): void {
   state.playMode = state.playMode === "song" ? "pattern" : "song";
   state.synth.setPlayMode(state.playMode);
   setStatus(state, state.messages.status.playModeChanged(state.playMode === "song"));
+}
+
+export function toggleGhostNotes(state: AppState): void {
+  state.showGhostNotes = !state.showGhostNotes;
+  setStatus(state, state.messages.status.ghostNotesChanged(state.showGhostNotes));
 }
 
 export function toggleScaleLock(state: AppState): void {

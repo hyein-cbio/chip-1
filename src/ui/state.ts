@@ -54,6 +54,7 @@ export interface AppState {
   needsRegisterCenter: boolean;
   defaultNoteLen: number;
   noteDrag: NoteDrag | null;
+  swingDrag: boolean; // Only a press on the slider can start a swing adjustment.
   scoreSelection: { pattern: Pattern; channel: ChannelId; note: Note } | null;
   repitch: { pattern: Pattern; channel: ChannelId; notes: Note[]; index: number } | null;
 

@@ -1,5 +1,5 @@
 import path from "node:path";
-import { center, Dialog, type Frame, Input, inset, Listbox, paint, ScrollArea, split, text, truncate, widthOf, wrap } from "tui";
+import { center, Dialog, type Frame, Input, inset, type Key, Listbox, matchesShortcut, paint, ScrollArea, split, text, Tree, truncate, widthOf, wrap } from "tui";
 import { isLocale } from "../i18n/index.ts";
 import { labelNote } from "../mcp/review.ts";
 import { parseMmlToNotes } from "../model/notation.ts";
@@ -80,6 +80,11 @@ function drawMcpReviewDialog(frame: Frame, state: AppState): void {
   Dialog.Root(frame, {
     id: "mcp-review", open: true,
     title: ` ${truncate(m.title, Math.max(0, width - 4), "…", aw)} `,
+    keys: (key) => {
+      if (!matchesShortcut(key, "ctrl+c")) return false;
+      review.finish(false);
+      return true;
+    },
     onOpenChange: (open) => { if (!open) review.finish(false); },
   }, dlg => {
     Dialog.Content(dlg, center(frame.rect, width, height), content => {
@@ -468,88 +473,56 @@ function drawMmlDialog(frame: Frame, state: AppState): void {
 }
 
 function drawSongsDialog(frame: Frame, state: AppState): void {
-  const savedFiles = state.savedSongFiles;
-  const items = [
-    ...SONG_PRESETS.map((p) => ({
-      value: `preset:${p.id}`,
-      label: `★ ${p.label}`,
-    })),
-    ...savedFiles.map((filePath) => ({
-      value: `file:${filePath}`,
-      label: `♪ Saved: ${path.basename(filePath)}`,
-    })),
-  ];
+  const m = state.messages.songPicker;
+  const presets = SONG_PRESETS.map(preset => ({ value: `preset:${preset.id}`, label: `★ ${preset.label}` }));
+  const files = state.savedSongFiles.map((filePath, index) => ({
+    value: `file:${index}`, label: m.savedFile(stripUnsafeText(path.basename(filePath))),
+  }));
+  const items = [{ value: "presets", label: m.presets, children: presets }];
+  if (files.length) items.push({ value: "saved", label: m.saved, children: files });
 
-  const modalW = Math.min(72, Math.max(44, frame.rect.columns - 6));
-  const modalH = Math.min(items.length + 7, Math.max(12, frame.rect.rows - 4));
-  const modalRect = center(frame.rect, modalW, modalH);
-
-  Dialog.Root(
-    frame,
-    {
-      id: "songs-dialog",
-      open: true,
-      title: " OPEN SONG / MULTI-CHIP PRESETS ",
-      onOpenChange: (open) => {
-        if (!open) state.dialog = null;
-      },
-    },
-    (dlg) => {
-      Dialog.Content(dlg, modalRect, (content) => {
-        paint(frame, content.rect, { bg: COLORS.bgPanel });
-        const inner = inset(content.rect, [0, 1]);
-        const [header, listRect, footer] = split(inner, "rows", [1, -1, 1]);
-
-        text(
-          frame,
-          header.x,
-          header.y,
-          "Each preset showcases a real emulated sound chip (NES, Game Boy, YM2612, YM2413, C64 SID):",
-          { fg: COLORS.textDim, bg: COLORS.bgPanel },
-          header,
-        );
-
-        Listbox.Root(
-          frame,
-          {
-            id: "songs-listbox",
-            items,
-            onValueChange: (val) => {
-              state.dialog = null;
-              try {
-                if (val.startsWith("preset:")) {
-                  const id = val.slice("preset:".length);
-                  const preset = SONG_PRESETS.find((p) => p.id === id);
-                  if (preset) state.openSong?.(preset.create(), null);
-                } else if (val.startsWith("file:")) {
-                  const { song, revision } = loadSongFromFile(val.slice("file:".length), { withRevision: true });
-                  state.openSong?.(song, revision);
-                }
-              } catch (err) {
-                setStatus(
-                  state,
-                  `Load error: ${stripUnsafeText(err instanceof Error ? err.message : String(err))}`,
-                  "warn",
-                );
-              }
-            },
-          },
-          (lb) => {
-            Listbox.Content(lb, listRect);
-          },
-        );
-
-        text(
-          frame,
-          footer.x,
-          footer.y,
-          "↑/↓ Navigate   Enter Load Song & Sound Chip   Esc Cancel",
-          { fg: COLORS.textMuted, bg: COLORS.bgPanel },
-          footer,
-        );
+  const width = Math.max(1, Math.min(72, frame.rect.columns - 4));
+  const height = Math.min(presets.length + files.length + items.length + 3, Math.max(1, frame.rect.rows - 4));
+  const aw = frame.cells.ambiguousWidth;
+  Dialog.Root(frame, {
+    id: "songs-dialog", open: true, title: ` ${truncate(m.title, Math.max(0, width - 4), "…", aw)} `,
+    onOpenChange: (open) => { if (!open) state.dialog = null; },
+  }, dlg => {
+    Dialog.Content(dlg, center(frame.rect, width, height), content => {
+      paint(frame, content.rect, { bg: COLORS.bgPanel });
+      const [list, footer] = split(inset(content.rect, [0, 1]), "rows", [-1, 1]);
+      let toggleBranch: ((value: string, key: Key | null) => boolean) | undefined;
+      Tree.Root(frame, {
+        id: "songs-tree", items, value: "", defaultExpanded: items.map(item => item.value),
+        defaultHighlighted: presets[0]?.value,
+        onValueChange: (value, details) => {
+          if (items.some(item => item.value === value)) {
+            toggleBranch?.(value, details.key);
+            return;
+          }
+          const preset = SONG_PRESETS[presets.findIndex(item => item.value === value)];
+          const filePath = state.savedSongFiles[files.findIndex(item => item.value === value)];
+          if (!preset && filePath === undefined) return;
+          state.dialog = null;
+          try {
+            if (preset) {
+              state.openSong?.(preset.create(), null);
+            } else {
+              const { song, revision } = loadSongFromFile(filePath, { withRevision: true });
+              state.openSong?.(song, revision);
+            }
+          } catch (err) {
+            setStatus(state, m.loadError(stripUnsafeText(err instanceof Error ? err.message : String(err))), "warn");
+          }
+        },
+      }, tree => {
+        toggleBranch = tree.api.toggle;
+        Tree.Content(tree, list);
       });
-    },
-  );
+      text(frame, footer.x, footer.y, truncate(m.hint, footer.columns, "…", aw),
+        { fg: COLORS.textMuted, bg: COLORS.bgPanel }, footer);
+    });
+  });
 }
 
 function drawScaleDialog(frame: Frame, state: AppState): void {

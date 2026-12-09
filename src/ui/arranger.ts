@@ -1,8 +1,9 @@
-import { drawBox, type Frame, paint, type Rect, text, widthOf } from "tui";
+import { drawBox, type Frame, paint, type Rect, text } from "tui";
 import { deletePatternFromSong } from "../model/project.ts";
 import { findGlobalEventIndex } from "../model/rhythmPass.ts";
 import { createEmptyPattern, MAX_ORDER_LENGTH, MAX_PATTERNS, STEPS_PER_PATTERN } from "../model/types.ts";
 import { selectPattern, togglePlayMode } from "./actions.ts";
+import { drawPointerButton } from "./controls.ts";
 import { setStatus, type AppState } from "./state.ts";
 import { COLORS } from "./theme.ts";
 
@@ -190,15 +191,14 @@ export function drawArranger(frame: Frame, rect: Rect, state: AppState): void {
   const pb = state.synth.getPlaybackState();
   const right = inner.x + inner.columns;
 
-  const button = (x: number, y: number, label: string, fg: `#${string}`, onClick?: () => void): number => {
-    const columns = widthOf(label, frame.cells.ambiguousWidth);
-    text(frame, x, y, label, { fg: onClick ? fg : COLORS.textMuted, bg: COLORS.bgPanel });
-    if (onClick) state.hitRegions.push({ rect: { x, y, columns, rows: 1 }, onClick });
-    return x + columns + 1;
-  };
+  const button = (id: string, x: number, y: number, label: string, fg: `#${string}`, onPress?: () => void): number =>
+    x + drawPointerButton(frame, x, y, {
+      id: `arranger-${id}`, label, disabled: !onPress,
+      style: { fg: onPress ? fg : COLORS.textMuted, bg: COLORS.bgPanel, bold: false }, onPress,
+    }) + 1;
 
   const drawPage = (
-    x: number, y: number, count: number, anchor: number,
+    id: string, x: number, y: number, count: number, anchor: number,
     onPage: (anchor: number) => void,
     drawSlot: (index: number, sx: number) => void,
   ): void => {
@@ -212,19 +212,19 @@ export function drawArranger(frame: Frame, rect: Rect, state: AppState): void {
       const label = `${start + 1}/${count}`;
       text(frame, right - 8 - numberWidth, y, label, { fg: COLORS.textDim, bg: COLORS.bgPanel });
     }
-    button(right - 7, y, "[<]", COLORS.accentCyan, start > 0 ? () => onPage(start - pageSize) : undefined);
-    button(right - 3, y, "[>]", COLORS.accentCyan, end < count ? () => onPage(end) : undefined);
+    button(`${id}-prev`, right - 7, y, "[<]", COLORS.accentCyan, start > 0 ? () => onPage(start - pageSize) : undefined);
+    button(`${id}-next`, right - 3, y, "[>]", COLORS.accentCyan, end < count ? () => onPage(end) : undefined);
   };
 
   const orderY = inner.y;
-  let x = button(inner.x, orderY, state.playMode === "song" ? "[SONG]" : "[PAT ]", COLORS.accentCyan, () => {
+  let x = button("play-mode", inner.x, orderY, state.playMode === "song" ? "[SONG]" : "[PAT ]", COLORS.accentCyan, () => {
     togglePlayMode(state);
     state.orderPageAnchor = null;
   });
   text(frame, x, orderY, "ORDER:", { fg: COLORS.textDim, bg: COLORS.bgPanel });
-  x = button(x + 7, orderY, "[+]", COLORS.accentGreen, () => appendOrderPattern(state));
-  x = button(x, orderY, "[-]", COLORS.accentRed, () => removeOrderSlot(state, state.song.order.length - 1));
-  drawPage(x, orderY, state.song.order.length, state.orderPageAnchor ?? pb.orderIndex,
+  x = button("order-add", x + 7, orderY, "[+]", COLORS.accentGreen, () => appendOrderPattern(state));
+  x = button("order-remove", x, orderY, "[-]", COLORS.accentRed, () => removeOrderSlot(state, state.song.order.length - 1));
+  drawPage("order", x, orderY, state.song.order.length, state.orderPageAnchor ?? pb.orderIndex,
     (start) => { state.orderPageAnchor = start; }, (i, sx) => {
       const index = state.song.order[i];
       const tag = ` P${index + 1} `;
@@ -243,10 +243,10 @@ export function drawArranger(frame: Frame, rect: Rect, state: AppState): void {
 
   const patternsY = inner.y + 1;
   text(frame, inner.x, patternsY, "PATTERNS:", { fg: COLORS.textDim, bg: COLORS.bgPanel });
-  x = button(inner.x + 10, patternsY, "[+]", COLORS.accentGreen, () => addPattern(state));
-  x = button(x, patternsY, "[↺]", COLORS.accentRed, () => requestPatternEdit(state, state.activePattern, "reset"));
-  x = button(x, patternsY, "[←+]", COLORS.accentCyan, () => duplicatePreviousPattern(state));
-  drawPage(x, patternsY, state.song.patterns.length, state.patternPageAnchor ?? state.activePattern,
+  x = button("pattern-add", inner.x + 10, patternsY, "[+]", COLORS.accentGreen, () => addPattern(state));
+  x = button("pattern-reset", x, patternsY, "[↺]", COLORS.accentRed, () => requestPatternEdit(state, state.activePattern, "reset"));
+  x = button("pattern-copy", x, patternsY, "[←+]", COLORS.accentCyan, () => duplicatePreviousPattern(state));
+  drawPage("patterns", x, patternsY, state.song.patterns.length, state.patternPageAnchor ?? state.activePattern,
     (start) => { state.patternPageAnchor = start; }, (i, sx) => {
       const pattern = state.song.patterns[i];
       const hasNotes = pattern.notes.some((notes) => notes.length > 0);

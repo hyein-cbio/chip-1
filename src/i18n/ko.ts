@@ -103,6 +103,18 @@ export const ko = {
     action: "패턴 삭제…",
     confirm: "패턴 삭제 및 번호 당기기",
   },
+  mixer: {
+    swing: "스윙",
+    swingChanged: (percent) => `스윙 → ${percent}%`,
+  },
+  songPicker: {
+    title: "곡 열기",
+    presets: "기본 프리셋",
+    saved: "저장한 곡",
+    savedFile: (name) => `♪ 저장: ${name}`,
+    hint: "↑/↓ 이동 · ←/→ 접기/펼치기 · Enter 선택 · Esc 취소",
+    loadError: (reason) => `불러오기 실패: ${reason}`,
+  },
   help: {
     title: "CHIP-1 악보와 사운드 칩 단축키",
     composing: "음정 모드와 박자 모드",
@@ -152,6 +164,7 @@ export const ko = {
     playbackStarted: (pattern, bpm, chip) => `${pattern ?? "곡"} 재생 중 (${bpm} BPM · ${chip})`,
     playModeChanged: (song) => song ? "곡 전체 재생 모드" : "패턴 반복 모드",
     patternSelected: (id, name, fromStart) => `패턴 ${id}: ${name}${fromStart ? " (첫 스텝부터 입력)" : ""}`,
+    ghostNotesChanged: (shown) => shown ? "다른 채널 음표 표시 켜짐" : "다른 채널 음표 표시 꺼짐",
     scaleLockChanged: (locked) => locked ? "음계 잠금 켜짐" : "모든 반음 표시",
     pitchReady: "✎ 음정 모드: 1–7 음 · 0 쉼표 · B 박자",
     repitchReady: (index, total, pitch) => `↻ 음정만 변경 #${index}/${total} (${pitch}) · 1–7 입력`,

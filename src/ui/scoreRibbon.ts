@@ -8,6 +8,7 @@ import {
 } from "../model/notation.ts";
 import { flattenChannelEvents } from "../model/rhythmPass.ts";
 import type { ChannelId } from "../model/types.ts";
+import { drawPointerButton } from "./controls.ts";
 import { toggleRepitch } from "./pitchEntry.ts";
 import { announcePitchRelation, getActivePattern, setStatus, type AppState } from "./state.ts";
 import { COLORS } from "./theme.ts";
@@ -55,23 +56,17 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
         ? COLORS.accentCyan
         : COLORS.accentPurple;
 
-  text(frame, x, row0Y, modeBadge, {
-    fg: COLORS.bgDeep,
-    bg: modeBg,
-    bold: true,
-  });
-  const modeBadgeWidth = width(modeBadge);
-  state.hitRegions.push({
-    rect: { x, y: row0Y, columns: modeBadgeWidth, rows: 1 },
-    onClick: () => {
+  x += drawPointerButton(frame, x, row0Y, {
+    id: "score-mode", label: modeBadge,
+    style: { fg: COLORS.bgDeep, bg: modeBg, bold: true },
+    onPress: () => {
       if (state.activeChannel !== 3) {
         state.toggleRhythmMode?.();
       } else {
         state.inputMode = state.inputMode === "pen" ? "grid" : "pen";
       }
     },
-  });
-  x += modeBadgeWidth + 1;
+  }) + 1;
 
   const dividerWidth = width("│") + 1;
   const drawDivider = (fg: typeof COLORS.border | typeof COLORS.textBeat): void => {
@@ -146,12 +141,10 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
 
   let rx = maxRight - mmlTag.length;
   if (rx > x) {
-    text(frame, rx, row0Y, mmlTag, { fg: COLORS.accentPurple, bg: COLORS.bgPanel, bold: true });
-    state.hitRegions.push({
-      rect: { x: rx, y: row0Y, columns: mmlTag.length, rows: 1 },
-      onClick: () => {
-        state.openMmlDialog?.();
-      },
+    drawPointerButton(frame, rx, row0Y, {
+      id: "score-mml", label: mmlTag,
+      style: { fg: COLORS.accentPurple, bg: COLORS.bgPanel, bold: true },
+      onPress: () => state.openMmlDialog?.(),
     });
 
     if (state.activeChannel !== 3) {
@@ -167,13 +160,10 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
       } else {
         rx -= relationWidth + 1;
         if (rx > x) {
-          text(frame, rx, row0Y, relationBadge, {
-            ...RELATION_STYLE[state.penRelation],
-            bold: state.penRelation !== "auto",
-          });
-          state.hitRegions.push({
-            rect: { x: rx, y: row0Y, columns: relationWidth, rows: 1 },
-            onClick: () => {
+          drawPointerButton(frame, rx, row0Y, {
+            id: "score-relation", label: relationBadge,
+            style: { ...RELATION_STYLE[state.penRelation], bold: state.penRelation !== "auto" },
+            onPress: () => {
               const idx = REL_CYCLE.indexOf(state.penRelation);
               state.penRelation = REL_CYCLE[(idx + 1) % REL_CYCLE.length];
               announcePitchRelation(state);
@@ -211,14 +201,10 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
   const repitchX = maxRight - repitchWidth;
   const paletteRight = repitchX - 1;
   const paletteRect = { x: rect.x, y: paletteY, columns: paletteRight - rect.x, rows: 1 };
-  text(frame, repitchX, paletteY, repitchLabel, {
-    fg: isRepitch ? COLORS.bgDeep : COLORS.accentPink,
-    bg: isRepitch ? COLORS.accentPink : COLORS.bgPanel,
-    bold: true,
-  });
-  state.hitRegions.push({
-    rect: { x: repitchX, y: paletteY, columns: repitchWidth, rows: 1 },
-    onClick: (_x, _y, button) => { if (button === "left") toggleRepitch(state); },
+  drawPointerButton(frame, repitchX, paletteY, {
+    id: "score-repitch", label: repitchLabel,
+    style: { fg: isRepitch ? COLORS.bgDeep : COLORS.accentPink, bg: isRepitch ? COLORS.accentPink : COLORS.bgPanel, bold: true },
+    onPress: () => toggleRepitch(state),
   });
 
   if (isRepitch) {
@@ -269,14 +255,10 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
       state.defaultNoteLen === 6 ||
       state.defaultNoteLen === 12 ||
       state.defaultNoteLen === 24;
-    text(frame, px, paletteY, dotPill, {
-      fg: isDotted ? COLORS.bgDeep : COLORS.accentGold,
-      bg: isDotted ? COLORS.accentGold : COLORS.bgPanel,
-      bold: isDotted,
-    });
-    state.hitRegions.push({
-      rect: { x: px, y: paletteY, columns: dotWidth, rows: 1 },
-      onClick: () => {
+    drawPointerButton(frame, px, paletteY, {
+      id: "score-dotted", label: dotPill,
+      style: { fg: isDotted ? COLORS.bgDeep : COLORS.accentGold, bg: isDotted ? COLORS.accentGold : COLORS.bgPanel, bold: isDotted },
+      onPress: () => {
         state.defaultNoteLen = toggleDottedDuration(state.defaultNoteLen);
         setStatus(
           state,

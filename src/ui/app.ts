@@ -69,8 +69,9 @@ import {
   type Song,
   STEPS_PER_PATTERN,
 } from "../model/types.ts";
-import { changeTempo, selectChannel, selectPattern, toggleChannelMix, togglePlayback, togglePlayMode, toggleScaleLock } from "./actions.ts";
+import { changeTempo, selectChannel, selectPattern, toggleChannelMix, toggleGhostNotes, togglePlayback, togglePlayMode, toggleScaleLock } from "./actions.ts";
 import { addPattern, appendOrderPattern, drawArranger, duplicatePreviousPattern, jumpToOrderSlot, removeOrderSlot } from "./arranger.ts";
+import { drawPointerButton, drawPointerSwitch } from "./controls.ts";
 import { drawActiveDialog } from "./dialogs.ts";
 import { drawPianoRoll, handlePianoNoteDrag } from "./pianoRoll.ts";
 import {
@@ -138,169 +139,74 @@ function drawTopBar(
   const y = rect.y;
   let x = rect.x + 1;
   const maxX = rect.x + rect.columns - 1;
-  const pb = state.synth.getPlaybackState();
+  const width = (label: string) => widthOf(label, frame.cells.ambiguousWidth);
+  const button = (id: string, label: string, fg: `#${string}`, bg: `#${string}`, onPress: () => void, bold = true) =>
+    drawPointerButton(frame, x, y, { id: `toolbar-${id}`, label, style: { fg, bg, bold }, onPress });
 
   const brand = "◆ CHIP-1";
   text(frame, x, y, brand, { fg: COLORS.accentCyan, bg: COLORS.bgHeader, bold: true });
-  x += brand.length + 2;
+  x += width(brand) + 2;
 
   const languageLabel = state.locale === "ko" ? "[KO]" : "[EN]";
   if (x + languageLabel.length <= maxX) {
-    text(frame, x, y, languageLabel, { fg: COLORS.accentCyan, bg: COLORS.bgSelected, bold: true });
-    state.hitRegions.push({
-      rect: { x, y, columns: languageLabel.length, rows: 1 },
-      onClick: (_mx, _my, button) => {
-        if (button === "left") state.dialog = "language";
-      },
-    });
-    x += languageLabel.length + 2;
+    x += button("language", languageLabel, COLORS.accentCyan, COLORS.bgSelected, () => { state.dialog = "language"; }) + 2;
   }
 
-  const titleText = truncate(state.song.title, 18, "…", frame.cells.ambiguousWidth);
-  const titleWidth = Math.max(4, widthOf(titleText, frame.cells.ambiguousWidth));
-  text(frame, x, y, titleText, { fg: COLORS.textMain, bg: COLORS.bgHeader, bold: true });
-  state.hitRegions.push({
-    rect: { x, y, columns: titleWidth, rows: 1 },
-    onClick: () => {
-      state.renameDraft = state.song.title;
-      state.dialog = "rename";
-    },
-  });
-  x += titleWidth + 2;
+  const title = truncate(state.song.title, 18, "…", frame.cells.ambiguousWidth);
+  const titleLabel = title + " ".repeat(Math.max(0, 4 - width(title)));
+  x += button("rename", titleLabel, COLORS.textMain, COLORS.bgHeader, () => {
+    state.renameDraft = state.song.title;
+    state.dialog = "rename";
+  }) + 2;
 
-  const playLabel = pb.playing ? " ■ STOP " : " ▶ PLAY ";
-  if (x + playLabel.length < maxX) {
-    text(frame, x, y, playLabel, {
-      fg: COLORS.bgDeep,
-      bg: pb.playing ? COLORS.accentRed : COLORS.accentGreen,
-      bold: true,
-    });
-    state.hitRegions.push({
-      rect: { x, y, columns: playLabel.length, rows: 1 },
-      onClick: () => togglePlayback(state),
-    });
-    x += playLabel.length + 1;
+  const { playing } = state.synth.getPlaybackState();
+  const playLabel = playing ? " ■ STOP " : " ▶ PLAY ";
+  if (x + width(playLabel) < maxX) {
+    x += button("play", playLabel, COLORS.bgDeep, playing ? COLORS.accentRed : COLORS.accentGreen,
+      () => togglePlayback(state)) + 1;
   }
 
-  const chipInfo = chipEngineInfo(state.song.chip);
-  const chipLabel = ` ${chipInfo.shortName} `;
-  if (x + chipLabel.length < maxX) {
-    text(frame, x, y, chipLabel, {
-      fg: COLORS.bgDeep,
-      bg: COLORS.accentPurple,
-      bold: true,
-    });
-    state.hitRegions.push({
-      rect: { x, y, columns: chipLabel.length, rows: 1 },
-      onClick: () => {
-        state.dialog = "chip";
-      },
-    });
-    x += chipLabel.length + 2;
+  const chipLabel = ` ${chipEngineInfo(state.song.chip).shortName} `;
+  if (x + width(chipLabel) < maxX) {
+    x += button("chip", chipLabel, COLORS.bgDeep, COLORS.accentPurple, () => { state.dialog = "chip"; }) + 2;
   }
 
   const bpmStr = `BPM ${state.song.bpm}`;
   if (x + bpmStr.length + 7 < maxX) {
     text(frame, x, y, bpmStr, { fg: COLORS.accentGold, bg: COLORS.bgHeader, bold: true });
     x += bpmStr.length + 1;
-
     for (const [label, direction] of [["[-]", -1], ["[+]", 1]] as const) {
-      text(frame, x, y, label, { fg: COLORS.textMain, bg: COLORS.bgSelected });
-      state.hitRegions.push({
-        rect: { x, y, columns: label.length, rows: 1 },
-        onClick: () => changeTempo(state, direction),
-      });
-      x += label.length;
+      x += button(`tempo-${direction}`, label, COLORS.textMain, COLORS.bgSelected, () => changeTempo(state, direction), false);
     }
     x += 2;
   }
 
-  const keyStr = `KEY:${keyScaleLabel(state.song.rootNote, state.song.scale)}`;
-  if (x + keyStr.length + 14 < maxX) {
-    text(frame, x, y, "[-]", { fg: COLORS.accentBlue, bg: COLORS.bgSelected });
-    state.hitRegions.push({
-      rect: { x, y, columns: 3, rows: 1 },
-      onClick: () => {
-        state.transposeKey?.(-1);
-      },
-    });
-    x += 3;
-
-    text(frame, x, y, ` ${keyStr} `, { fg: COLORS.bgDeep, bg: COLORS.accentBlue, bold: true });
-    state.hitRegions.push({
-      rect: { x, y, columns: keyStr.length + 2, rows: 1 },
-      onClick: () => {
-        state.dialog = "scale";
-      },
-    });
-    x += keyStr.length + 2;
-
-    text(frame, x, y, "[+]", { fg: COLORS.accentBlue, bg: COLORS.bgSelected });
-    state.hitRegions.push({
-      rect: { x, y, columns: 3, rows: 1 },
-      onClick: () => {
-        state.transposeKey?.(1);
-      },
-    });
-    x += 4;
-
-    const lockStr = state.scaleLock ? "[LOCK]" : "[CHRO]";
-    text(frame, x, y, lockStr, {
-      fg: COLORS.bgDeep,
-      bg: state.scaleLock ? COLORS.accentCyan : COLORS.textDim,
-      bold: true,
-    });
-    state.hitRegions.push({
-      rect: { x, y, columns: lockStr.length, rows: 1 },
-      onClick: () => toggleScaleLock(state),
-    });
-    x += lockStr.length + 1;
+  const keyLabel = ` KEY:${keyScaleLabel(state.song.rootNote, state.song.scale)} `;
+  if (x + width(keyLabel) + 13 < maxX) { // Two transpose buttons, a gap and the lock switch.
+    x += button("key-down", "[-]", COLORS.accentBlue, COLORS.bgSelected, () => state.transposeKey?.(-1), false);
+    x += button("scale", keyLabel, COLORS.bgDeep, COLORS.accentBlue, () => { state.dialog = "scale"; });
+    x += button("key-up", "[+]", COLORS.accentBlue, COLORS.bgSelected, () => state.transposeKey?.(1), false) + 1;
+    x += drawPointerSwitch(frame, x, y, {
+      id: "toolbar-scale-lock", checked: state.scaleLock,
+      glyphs: { switchOn: "[LOCK]", switchOff: "[CHRO]" },
+      style: { fg: COLORS.bgDeep, bg: state.scaleLock ? COLORS.accentCyan : COLORS.textDim, bold: true },
+      onCheckedChange: () => toggleScaleLock(state),
+    }) + 1;
   }
 
-  const rightBtns: { label: string; fg: `#${string}`; onClick: () => void }[] = [
-    {
-      label: "[SONGS]",
-      fg: COLORS.accentPink,
-      onClick: () => {
-        state.openSongsDialog?.();
-      },
-    },
-    {
-      label: "[WAV]",
-      fg: COLORS.accentGreen,
-      onClick: onExportWav,
-    },
-    {
-      label: "[SCORE]",
-      fg: COLORS.accentCyan,
-      onClick: onExportScore,
-    },
-    {
-      label: "[?]",
-      fg: COLORS.accentGold,
-      onClick: () => {
-        state.dialog = "help";
-      },
-    },
-    {
-      label: "[×]",
-      fg: COLORS.accentRed,
-      onClick: () => {
-        state.requestQuit?.();
-      },
-    },
-  ];
+  const rightButtons = [
+    ["quit", "[×]", COLORS.accentRed, () => state.requestQuit?.()],
+    ["help", "[?]", COLORS.accentGold, () => { state.dialog = "help"; }],
+    ["score", "[SCORE]", COLORS.accentCyan, onExportScore],
+    ["wav", "[WAV]", COLORS.accentGreen, onExportWav],
+    ["songs", "[SONGS]", COLORS.accentPink, () => state.openSongsDialog?.()],
+  ] as const;
 
   let rx = maxX;
-  for (let i = rightBtns.length - 1; i >= 0; i--) {
-    const btn = rightBtns[i];
-    rx -= btn.label.length;
+  for (const [id, label, fg, onPress] of rightButtons) {
+    rx -= width(label);
     if (rx <= x) break;
-    text(frame, rx, y, btn.label, { fg: btn.fg, bg: COLORS.bgHeader, bold: true });
-    state.hitRegions.push({
-      rect: { x: rx, y, columns: btn.label.length, rows: 1 },
-      onClick: btn.onClick,
-    });
+    drawPointerButton(frame, rx, y, { id: `toolbar-${id}`, label, style: { fg, bg: COLORS.bgHeader, bold: true }, onPress });
     rx -= 1;
   }
 }
@@ -758,6 +664,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     needsRegisterCenter: true,
     defaultNoteLen: 2, // 반박자 (a)
     noteDrag: null,
+    swingDrag: false,
     scoreSelection: null,
     repitch: null,
     penOctave: 5,
@@ -1226,6 +1133,10 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
   const view = (frame: Frame): void => {
     frameRef = frame;
     state.hitRegions.length = 0;
+    if (state.dialog) {
+      state.noteDrag = null;
+      state.swingDrag = false;
+    }
     if (state.inputMode === "repitch") currentRepitch(state);
 
     const pb = state.synth.getPlaybackState();
@@ -1238,6 +1149,12 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     } else if (!pb.playing) {
       lastOrderIdx = -1;
     }
+
+    // Both TUI controls and editor input can change the selection before this frame.
+    if (state.scoreSelection && !scoreSelectionIsCurrent()) state.scoreSelection = null;
+    if (state.rhythmRestAnchor && currentRhythmRestAnchor() === undefined) state.rhythmRestAnchor = null;
+    const guard = state.penCapacityAt;
+    if (guard && (guard.pattern !== state.activePattern || guard.step !== state.cursorStep)) state.penCapacityAt = null;
 
     if (pb.playing || state.synth.isActiveSound()) {
       frame.animate();
@@ -1287,20 +1204,9 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
   };
 
   const keys = (key: Key): boolean => {
-    if (state.mcpReview) {
-      // Dialog controls are handled by TUI before the app key handler. Block fall-through.
-      if (key.name === "escape" || matchesShortcut(key, "ctrl+c")) state.mcpReview.finish(false);
-      return true;
-    }
+    if (key.mouse?.action !== "drag") state.swingDrag = false;
     const hadDrag = state.noteDrag !== null;
     const handled = handleKey(key);
-    if (state.repitch) currentRepitch(state);
-    if (state.scoreSelection && !scoreSelectionIsCurrent()) state.scoreSelection = null;
-    if (state.rhythmRestAnchor && currentRhythmRestAnchor() === undefined) state.rhythmRestAnchor = null;
-    const guard = state.penCapacityAt;
-    if (guard && (guard.pattern !== state.activePattern || guard.step !== state.cursorStep)) {
-      state.penCapacityAt = null;
-    }
     return handled || (hadDrag && state.noteDrag === null);
   };
 
@@ -1401,8 +1307,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       return true;
     }
     if (matchesShortcut(key, "ctrl+g")) {
-      state.showGhostNotes = !state.showGhostNotes;
-      setStatus(state, `Ghost notes ${state.showGhostNotes ? "ON" : "OFF"}`, "info");
+      toggleGhostNotes(state);
       return true;
     }
     if (matchesShortcut(key, "ctrl+l")) {
@@ -2078,8 +1983,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       return true;
     }
     if (ch === "g" || ch === "G") {
-      state.showGhostNotes = !state.showGhostNotes;
-      setStatus(state, `Ghost notes ${state.showGhostNotes ? "ON" : "OFF"}`, "info");
+      toggleGhostNotes(state);
       return true;
     }
     if (ch === "u") {
@@ -2117,6 +2021,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       view,
       keys,
       mouse: true,
+      surfaces: false, // Keep controls on CHIP-1's own panel colors.
       theme: CHIP1_THEME,
     },
     initChip: async () => {
