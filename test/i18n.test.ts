@@ -110,6 +110,8 @@ const uiCopy = {
     discardOpen: "Open without saving",
     cancel: "Cancel",
     recovery: "Ctrl+C Force quit (write recovery copy)",
+    nothingToUndo: "Nothing to undo",
+    defaultLength: "Default note length → 3 steps",
   },
   ko: {
     pitch: "✎ 음정",
@@ -124,6 +126,8 @@ const uiCopy = {
     discardOpen: "저장하지 않고 열기",
     cancel: "취소",
     recovery: "Ctrl+C 강제 종료(복구본 저장)",
+    nothingToUndo: "되돌릴 작업이 없습니다.",
+    defaultLength: "기본 음 길이 → 3스텝",
   },
 } as const;
 
@@ -150,6 +154,21 @@ for (const locale of ["en", "ko"] as const) {
         app.click(badge.x + widthOf(copy.pitch) - 1, badge.y);
         assert.equal(ctrl.state.inputMode, "rhythm");
         assert.ok(app.screen().slice(0, -1).some(line => line.includes(copy.rhythm)));
+      } finally {
+        ctrl.dispose();
+      }
+    });
+
+    it("localizes editing status messages", () => {
+      const ctrl = createChip1App({ locale, initialSong: createBlankSong(), headlessAudio: true });
+      try {
+        const app = createTestApp({ ...ctrl.options, columns: 120, rows: 26 });
+        app.press("ctrl+z");
+        assert.equal(ctrl.state.statusText, copy.nothingToUndo);
+        app.type("v");
+        ctrl.state.defaultNoteLen = 2;
+        app.type(">");
+        assert.equal(ctrl.state.statusText, copy.defaultLength);
       } finally {
         ctrl.dispose();
       }

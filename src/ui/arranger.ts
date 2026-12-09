@@ -168,7 +168,7 @@ export function appendOrderPattern(state: AppState): void {
   state.undo.push(state.song);
   order.push(state.activePattern);
   state.orderPageAnchor = order.length - 1;
-  setStatus(state, `Added P${state.activePattern + 1} to Song Order`, "ok");
+  setStatus(state, state.messages.status.orderAdded(`P${state.activePattern + 1}`), "ok");
 }
 
 export function removeOrderSlot(state: AppState, index: number): void {
@@ -180,7 +180,7 @@ export function removeOrderSlot(state: AppState, index: number): void {
   order.splice(index, 1);
   // Preserve the playing entry if an earlier slot was removed; clamp at the end.
   state.synth.setOrderIndex(current - Number(index < current));
-  setStatus(state, `Removed slot #${index + 1} from song order`, "info");
+  setStatus(state, state.messages.status.orderRemoved(index + 1), "info");
 }
 
 export function jumpToOrderSlot(state: AppState, index: number): void {
@@ -190,7 +190,7 @@ export function jumpToOrderSlot(state: AppState, index: number): void {
   selectPattern(state, pattern);
   state.orderPageAnchor = null;
   state.synth.seekOrderIndex(slot);
-  setStatus(state, `Jumped to order #${slot + 1} (P${pattern + 1})`, "info");
+  setStatus(state, state.messages.status.orderJumped(slot + 1, `P${pattern + 1}`), "info");
 }
 
 export function drawArranger(frame: Frame, rect: Rect, state: AppState): void {
@@ -275,7 +275,7 @@ export function drawArranger(frame: Frame, rect: Rect, state: AppState): void {
           if (mouseButton === "right") requestPatternEdit(state, i, "choose");
           else if (mouseButton === "left") {
             selectPattern(state, i);
-            setStatus(state, `Editing ${pattern.id}: ${pattern.name}`, "info");
+            setStatus(state, state.messages.status.patternEditing(pattern.id, pattern.name), "info");
           }
         },
       });

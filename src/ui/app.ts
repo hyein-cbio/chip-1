@@ -262,13 +262,13 @@ function cycleChannelStyle(state: AppState): void {
     state.synth.triggerPreview(state.activeChannel, pitch, state.defaultNoteLen);
   }
   const patch = state.synth.describeChannelPatch(state.activeChannel);
-  setStatus(state, `${ch.name} patch → ${patch}`, "ok");
+  setStatus(state, state.messages.status.patchChanged(ch.name, patch), "ok");
 }
 
 function cycleChannelDuty(state: AppState): void {
   const ch = state.song.channels[state.activeChannel];
   if (ch.kind !== "pulse") {
-    setStatus(state, "Duty cycle applies to CH1/CH2 (use G / Ctrl+W for patch)", "info");
+    setStatus(state, state.messages.status.dutyMelodicOnly, "info");
     return;
   }
   state.undo.push(state.song);
@@ -279,7 +279,7 @@ function cycleChannelDuty(state: AppState): void {
   if (pitch !== undefined) {
     state.synth.triggerPreview(state.activeChannel, pitch, state.defaultNoteLen);
   }
-  setStatus(state, `${ch.name} duty → ${Math.round(ch.duty * 1000) / 10}%`, "ok");
+  setStatus(state, state.messages.status.dutyChanged(ch.name, Math.round(ch.duty * 1000) / 10), "ok");
 }
 
 function transposeActiveChannel(state: AppState, semitones: number): void {
@@ -295,11 +295,8 @@ function transposeActiveChannel(state: AppState, semitones: number): void {
   state.undo.push(before);
   state.synth.setSong(state.song);
   state.penRefMidi = clamp(state.penRefMidi + semitones, 24, 96);
-  setStatus(
-    state,
-    `Transposed ${state.song.channels[channel].name} ${semitones > 0 ? `+${semitones}` : semitones} st`,
-    "ok",
-  );
+  const delta = semitones > 0 ? `+${semitones}` : `${semitones}`;
+  setStatus(state, state.messages.status.channelTransposed(state.song.channels[channel].name, delta), "ok");
 }
 
 /** Finds the pitch of the most recent note strictly before `(activePattern, beforeStep)` across bars. */
@@ -570,13 +567,8 @@ function erasePenBackward(state: AppState): boolean {
     state.undo.push(state.song);
     pattern.notes[3] = list.filter((n) => n.step !== targetStep);
     state.cursorStep = targetStep;
-    setStatus(
-      state,
-      pattern.notes[3].length < before
-        ? `Erased drum step ${targetStep + 1}`
-        : `Pen rewound to step ${targetStep + 1}`,
-      "info",
-    );
+    const status = state.messages.status;
+    setStatus(state, pattern.notes[3].length < before ? status.drumErased(targetStep + 1) : status.penRewound(targetStep + 1), "info");
     return true;
   }
 
@@ -606,7 +598,7 @@ function erasePenBackward(state: AppState): boolean {
   }
 
   state.cursorStep = Math.max(0, state.cursorStep - state.defaultNoteLen);
-  setStatus(state, `Pen at step ${state.cursorStep + 1}`, "info");
+  setStatus(state, state.messages.status.penAt(state.cursorStep + 1), "info");
   return true;
 }
 
@@ -633,9 +625,9 @@ function writePenDrumHit(state: AppState, lane: number, stackOnSameStep: boolean
   const laneInfo = DRUM_LANES[lane] ?? DRUM_LANES[0];
   if (!stackOnSameStep) {
     state.cursorStep = (step + 1) % pattern.steps;
-    setStatus(state, `✎ Drum ${laneInfo.name} @ step ${step + 1}`, "ok");
+    setStatus(state, state.messages.status.drumPlaced(laneInfo.name, step + 1), "ok");
   } else {
-    setStatus(state, `✎ Stacked ${laneInfo.name} @ step ${step + 1} (same step)`, "ok");
+    setStatus(state, state.messages.status.drumStacked(laneInfo.name, step + 1), "ok");
   }
 }
 
@@ -713,13 +705,13 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
 
   const loadChipEngine = (id: ChipEngineId, announce: boolean): void => {
     const info = chipEngineInfo(id);
-    if (announce) setStatus(state, `Loading ${info.name}...`, "info");
+    if (announce) setStatus(state, state.messages.chipPicker.loading(info.name), "info");
     void synth
       .setChipEngine(id)
       .then((loaded) => {
         if (announce && loaded === id && state.song.chip === id) {
           const loadedInfo = CHIP_ENGINE_MAP[loaded] ?? CHIP_ENGINE_MAP.dsp;
-          setStatus(state, `Sound Chip → ${loadedInfo.name} (${loadedInfo.core})`, "ok");
+          setStatus(state, state.messages.chipPicker.loaded(loadedInfo.name, loadedInfo.core), "ok");
         }
         frameRef?.redraw();
       })
@@ -761,26 +753,26 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
   const undoEdit = (): boolean => {
     const prev = state.undo.undo(state.song);
     if (!prev) {
-      setStatus(state, "Nothing to undo", "info");
+      setStatus(state, state.messages.status.nothingToUndo, "info");
       return false;
     }
     const repitch = state.repitch;
     applySong(prev);
     restoreRepitchPosition(state, repitch, false);
-    setStatus(state, "Undo", "info");
+    setStatus(state, state.messages.status.undone, "info");
     return true;
   };
 
   const redoEdit = (): boolean => {
     const next = state.undo.redo(state.song);
     if (!next) {
-      setStatus(state, "Nothing to redo", "info");
+      setStatus(state, state.messages.status.nothingToRedo, "info");
       return false;
     }
     const repitch = state.repitch;
     applySong(next);
     restoreRepitchPosition(state, repitch, true);
-    setStatus(state, "Redo", "info");
+    setStatus(state, state.messages.status.redone, "info");
     return true;
   };
 
@@ -888,25 +880,19 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
   const triggerExportWav = (): void => {
     if (!beginExport()) return;
     const chipInfo = chipEngineInfo(state.song.chip);
-    setStatus(state, `Rendering WAV via ${chipInfo.shortName}...`, "info");
+    setStatus(state, state.messages.status.wavRendering(chipInfo.shortName), "info");
     void exportSongToWavWithChip(state.song, {
       mode: state.playMode,
       patternIndex: state.activePattern,
       dir: config.exportDir,
     })
       .then((res) => {
-        setStatus(
-          state,
-          `Exported ${path.basename(res.filePath)}${res.replaced ? " (replaced previous export)" : ""} via ${chipInfo.shortName} (${res.durationSec.toFixed(1)}s, ${Math.round(res.bytes / 1024)}KB)`,
-          "ok",
-        );
+        const kilobytes = Math.round(res.bytes / 1024);
+        setStatus(state, state.messages.status.wavExported(
+          path.basename(res.filePath), res.replaced, chipInfo.shortName, res.durationSec.toFixed(1), kilobytes), "ok");
       })
       .catch((err) => {
-        setStatus(
-          state,
-          `WAV export failed: ${err instanceof Error ? err.message : String(err)}`,
-          "warn",
-        );
+        setStatus(state, state.messages.status.wavFailed(err instanceof Error ? err.message : String(err)), "warn");
       })
       .finally(finishExport);
   };
@@ -917,24 +903,17 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       return;
     }
     if (!beginExport()) return;
-    setStatus(state, "Exporting VexFlow Web Score (.html)...", "info");
+    setStatus(state, state.messages.status.scoreExporting, "info");
     void exportSongToWebScore(state.song, {
       dir: config.exportDir,
       embedAudio: true,
     })
       .then((res) => {
-        setStatus(
-          state,
-          `Web Score saved: ${path.basename(res.filePath)}${res.replaced ? " (replaced previous export)" : ""} (${res.bars} bars, ${Math.round(res.bytes / 1024)}KB)`,
-          "ok",
-        );
+        setStatus(state, state.messages.status.scoreExported(
+          path.basename(res.filePath), res.replaced, res.bars, Math.round(res.bytes / 1024)), "ok");
       })
       .catch((err) => {
-        setStatus(
-          state,
-          `Score export failed: ${err instanceof Error ? err.message : String(err)}`,
-          "warn",
-        );
+        setStatus(state, state.messages.status.scoreFailed(err instanceof Error ? err.message : String(err)), "warn");
       })
       .finally(finishExport);
   };
@@ -1237,11 +1216,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     if (generated[0]) {
       state.synth.triggerPreview(state.activeChannel, generated[0].pitch, generated[0].length);
     }
-    setStatus(
-      state,
-      `Generated ${state.song.channels[state.activeChannel].name} riff (${generated.length} notes) — Ctrl+Z to undo`,
-      "ok",
-    );
+    setStatus(state, state.messages.status.riffGenerated(state.song.channels[state.activeChannel].name, generated.length), "ok");
   };
 
   const setPrefixRelation = (rel: PitchRelation): void => {
@@ -1510,9 +1485,9 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
             state.activeChannel === 3
               ? DRUM_LANES[pitch]?.name ?? "Drum"
               : midiToName(pitch);
-          setStatus(state, `Placed ${label} @ step ${state.cursorStep + 1}`, "ok");
+          setStatus(state, state.messages.status.placed(label, state.cursorStep + 1, ""), "ok");
         } else {
-          setStatus(state, `Removed note @ step ${state.cursorStep + 1}`, "info");
+          setStatus(state, state.messages.status.noteRemoved(state.cursorStep + 1), "info");
         }
       }
       return true;
@@ -1545,7 +1520,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
             state.defaultNoteLen,
           );
           syncCursorRowToPitch(state, pitch);
-          setStatus(state, "Note erased", "info");
+          setStatus(state, state.messages.status.noteErased, "info");
         }
       }
       return true;
@@ -1851,7 +1826,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
         const pitch = rows[state.cursorRow];
         if (pitch !== undefined) {
           state.synth.triggerPreview(state.activeChannel, pitch, state.defaultNoteLen);
-          setStatus(state, `Audition: ${midiToName(pitch)}`, "info");
+          setStatus(state, state.messages.status.auditionPitch(midiToName(pitch)), "info");
         }
         return true;
       }
@@ -1912,7 +1887,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
         state.synth.triggerPreview(state.activeChannel, pitch, state.defaultNoteLen);
         const label =
           state.activeChannel === 3 ? DRUM_LANES[pitch]?.name ?? "Drum" : midiToName(pitch);
-        setStatus(state, `Audition: ${label}`, "info");
+        setStatus(state, state.messages.status.auditionPitch(label), "info");
       }
       return true;
     }
@@ -1936,11 +1911,11 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
         // Record Undo only for a real change, so a key at the length limit keeps Redo intact.
         if (note.length !== length) state.undo.push(before);
         state.defaultNoteLen = Math.min(note.length, STEPS_PER_PATTERN);
-        setStatus(state, `Note length → ${note.length} steps`, "info");
+        setStatus(state, state.messages.status.noteLength(note.length), "info");
         return true;
       }
       state.defaultNoteLen = clamp(state.defaultNoteLen + delta, 1, 16);
-      setStatus(state, `Default note length → ${state.defaultNoteLen} steps`, "info");
+      setStatus(state, state.messages.status.defaultNoteLength(state.defaultNoteLen), "info");
       return true;
     }
     if (ch === "w" || ch === "W") {
@@ -1980,7 +1955,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       state.activePattern = nextIdx;
       state.patternPageAnchor = null;
       state.synth.setActivePattern(nextIdx);
-      setStatus(state, `Cloned ${src.id} → ${dst.id}`, "ok");
+      setStatus(state, state.messages.status.patternCloned(src.id, dst.id), "ok");
       return true;
     }
     if (ch === "C") {
@@ -1988,7 +1963,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       pattern.notes[state.activeChannel] = [];
       if (state.activeChannel !== 3) setTriplets(pattern, state.activeChannel, []);
       state.synth.setSong(state.song);
-      setStatus(state, `Cleared ${state.song.channels[state.activeChannel].name} in ${pattern.id}`, "info");
+      setStatus(state, state.messages.status.channelCleared(state.song.channels[state.activeChannel].name, pattern.id), "info");
       return true;
     }
     if (ch === "r" || ch === "R") {

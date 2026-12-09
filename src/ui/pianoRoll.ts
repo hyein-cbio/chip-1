@@ -458,7 +458,7 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
                 state.defaultNoteLen,
               );
               syncCursorRowToPitch(state, pitch);
-              setStatus(state, "Note erased", "info");
+              setStatus(state, state.messages.status.noteErased, "info");
             }
             return;
           }
@@ -489,7 +489,7 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
               setStatus(state, status.placed(midiToName(pitch), stepIdx + 1, adjustment), "ok");
             }
           } else {
-            setStatus(state, `Removed note @ step ${stepIdx + 1}`, "info");
+            setStatus(state, state.messages.status.noteRemoved(stepIdx + 1), "info");
           }
         },
         onScroll: handleWheel,

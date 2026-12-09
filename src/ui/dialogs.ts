@@ -435,7 +435,7 @@ function drawMmlDialog(frame: Frame, state: AppState): void {
             },
             onSubmit: (val) => {
               if (val.trim() === state.mmlOriginal.trim()) {
-                setStatus(state, "MML unchanged — bar left as is", "info");
+                setStatus(state, state.messages.status.mmlUnchanged, "info");
                 state.dialog = null;
                 return;
               }
@@ -463,11 +463,8 @@ function drawMmlDialog(frame: Frame, state: AppState): void {
               if (notes[0]) {
                 state.synth.triggerPreview(state.activeChannel, notes[0].pitch, notes[0].length);
               }
-              setStatus(
-                state,
-                `Applied MML score (${notes.length} notes) to ${pattern.id} ${state.song.channels[state.activeChannel].name}`,
-                "ok",
-              );
+              const channelName = state.song.channels[state.activeChannel].name;
+              setStatus(state, state.messages.status.mmlApplied(notes.length, pattern.id, channelName), "ok");
               state.dialog = null;
             },
           },
@@ -595,11 +592,7 @@ function drawScaleDialog(frame: Frame, state: AppState): void {
               if (!Number.isNaN(next)) {
                 state.song.rootNote = next;
                 focusChannelRegister(state);
-                setStatus(
-                  state,
-                  `Key signature → ${keyScaleLabel(state.song.rootNote, state.song.scale)}`,
-                  "ok",
-                );
+                setStatus(state, state.messages.status.keyChanged(keyScaleLabel(state.song.rootNote, state.song.scale)), "ok");
               }
             },
           },
@@ -617,11 +610,7 @@ function drawScaleDialog(frame: Frame, state: AppState): void {
             onValueChange: (val) => {
               state.song.scale = val as ScaleId;
               focusChannelRegister(state);
-              setStatus(
-                state,
-                `Scale set to ${keyScaleLabel(state.song.rootNote, state.song.scale)}`,
-                "ok",
-              );
+              setStatus(state, state.messages.status.scaleChanged(keyScaleLabel(state.song.rootNote, state.song.scale)), "ok");
               state.dialog = null;
             },
           },
@@ -683,7 +672,7 @@ function drawRenameDialog(frame: Frame, state: AppState): void {
               if (trimmed) {
                 state.undo.push(state.song);
                 state.song.title = trimmed;
-                setStatus(state, `Renamed song to "${trimmed}"`, "ok");
+                setStatus(state, state.messages.status.renamed(trimmed), "ok");
               }
               state.dialog = null;
             },

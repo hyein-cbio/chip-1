@@ -133,7 +133,7 @@ CLI exports run without opening the TUI and use the full song order. `--theme` s
 
 Click `[EN]` or `[KO]` next to **CHIP-1** (or press **F5**), then choose **English** or **Korean** (shown by its native name). The interface updates immediately, but the choice is not saved. Use `--lang en|ko` to choose the starting language for a run; otherwise the app starts in English.
 
-The language affects CLI help and the TUI's composition controls, shortcut guide, and unsaved-changes prompt. Some other panels still use English. Song files and exported Web Scores are unchanged.
+The language affects CLI help and messages, the TUI's composition controls, shortcut guide, status bar messages, and unsaved-changes prompt. Some other panels still use English. Song files and exported Web Scores are unchanged.
 
 ## Desktop App (Local Build)
 
