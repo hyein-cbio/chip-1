@@ -35,7 +35,7 @@
   "dependencies": {
     "@modelcontextprotocol/server": "2.5.0",
     "tetorica-fm2612": "^0.2.49",
-    "tui": "^0.2.1",
+    "tui": "^0.4.1",
     "vexflow": "^5.11.0",
     "zod": "4.6.7"
   },
