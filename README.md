@@ -8,7 +8,7 @@
 
 ## Real Open-Source Hardware Sound Chips
 
-Switch live between 6 sound engines (`Ctrl+I`):
+Switch live between 12 sound engines (11 emulated chips and the built-in DSP) (`Ctrl+I`):
 
 | Chip | Open-Source Core | Sound Character |
 | --- | --- | --- |
@@ -17,7 +17,15 @@ Switch live between 6 sound engines (`Ctrl+I`):
 | **Yamaha YM2413 OPLL** | `ymfm` WASM (`BSD-3-Clause`) | MSX / Master System / Famicom VRC7 2-Op FM (15 ROM Voices + Rhythm Drums) |
 | **Commodore 64 SID 6581** | `chips/m6581` WASM (`zlib`) | 3-Voice Pulse/Saw/Tri + Resonant Analog Lowpass Filter |
 | **Sega Genesis YM2612** | `ymfm` WASM (`BSD-3-Clause`) | Mega Drive 4-Op FM (`fm-lead`, `fm-bass`, `fm-electric-piano`, `four-op-brass`) |
+| **Sega SN76489 PSG** (`segapsg`) | Tetorica Sega PSG WASM (`BSD-3-Clause`) | Master System square tones and noise, with Game Gear stereo routing |
+| **AY-3-8910** (`ay8910`) | MAME WASM (`BSD-3-Clause`) | ZX Spectrum 128 / MSX / CPC square tones |
+| **PC Engine HuC6280** (`huc6280`) | MAME WASM (`BSD-3-Clause`) | 32-sample, 5-bit stereo wavetables and noise |
+| **AdLib YM3812 / OPL2** (`ym3812`) | `ymfm` WASM (`BSD-3-Clause`) | 2-operator mono FM |
+| **Sound Blaster 16 YMF262 / OPL3** (`ymf262`) | `ymfm` WASM (`BSD-3-Clause`) | Stereo FM with 2- and 4-operator patches |
+| **Sharp X68000 YM2151 / OPM** (`ym2151`) | `ymfm` WASM (`BSD-3-Clause`) | 4-operator stereo FM |
 | **CHIP-1 Built-in DSP** | Pure TypeScript (`AGPL-3.0`) | Built-in zero-dependency PolyBLEP & LFSR hybrid synth |
+
+These additions use CHIP-1’s existing three melodic tracks and one drum track, not the full hardware channel layouts. The Sega PSG and HuC6280 use chip noise for some percussion; other drum sounds use the built-in kit. Switching engines preserves the score and the chosen engine is saved in the song.
 
 ## Handwritten 2-Pass Score Workflow (`Pitch Mode` → `Rhythm Mode`)
 
@@ -108,7 +116,7 @@ On macOS, CHIP-1 tries to build its low-latency CoreAudio helper on first launch
 ```bash
 node src/index.ts                                      # Start with Overworld Quest (NES 2A03)
 node src/index.ts --preset c64                         # overworld | lullaby | neon | boss | c64 | blank
-node src/index.ts --chip ym2413                        # nes | gameboy | ym2413 | sid | ym2612 | dsp
+node src/index.ts --preset neon --chip ym2151          # Try X68000 FM; --help lists all engine IDs
 node src/index.ts songs/my-song.chip.json              # Open a saved song by path
 node src/index.ts songs/my-song.chip.json --export-wav out.wav
 node src/index.ts --export-score out.html --theme neon --no-audio
@@ -137,7 +145,52 @@ open out/CHIP-1-darwin-arm64/CHIP-1.app  # example on Apple Silicon
 npm run desktop:make      # create an installer for the host, e.g. a DMG on macOS
 ```
 
-The packaged app does not require a separate Node.js installation. It saves songs and exports in `CHIP-1` under your Documents folder. macOS packages include the CoreAudio helper; the desktop audio paths on Windows and Linux still rely on external players. The local build is not signed for public distribution or notarized. The GitHub desktop release workflow is disabled.
+The packaged app does not require a separate Node.js installation. It saves songs and exports in `CHIP-1` under your Documents folder. macOS packages include the CoreAudio helper; the desktop audio paths on Windows and Linux still rely on external players. The installers are not signed for public distribution or notarized.
+
+### Manual desktop releases
+
+The [Desktop Release workflow](.github/workflows/desktop-release.yml) runs only on manual dispatch. Pushing a branch or tag does not build or publish a release. Once the workflow is on the default branch, push a `vMAJOR.MINOR.PATCH` tag for the commit whose `package.json` contains that version. Then open **Actions → Desktop Release → Run workflow**, enter the tag, and leave **Publish immediately** unchecked to create a draft. With the GitHub CLI, the equivalent is:
+
+```bash
+gh workflow run desktop-release.yml -f tag=v0.1.0 -f publish=false
+```
+
+All four builds must pass type checking and tests before the workflow creates the GitHub Release. The installers are Windows x64 (`.exe`), macOS Apple Silicon (`.dmg`), macOS Intel (`.dmg`), and Debian/Ubuntu Linux x64 (`.deb`). Review and publish the draft in GitHub Releases, or select **Publish immediately** when starting the workflow to skip the draft. The workflow does not replace an existing release for the same tag.
+
+## MCP editing (macOS and Linux)
+
+MCP is off by default. Start the editor with a session name, then configure your MCP client to launch a separate stdio bridge with that same name:
+
+```bash
+npm run build
+npm start -- --preset neon --mcp-session studio
+```
+
+Example client configuration (replace the path with your absolute checkout path):
+
+```json
+{
+  "mcpServers": {
+    "chip-1": {
+      "command": "node",
+      "args": ["/absolute/path/to/chip-1/dist/index.js", "mcp", "--session", "studio"]
+    }
+  }
+}
+```
+
+An installed CLI can use `chip-1 mcp --session studio` instead. For the Electron development app, use `npm run desktop:dev -- --mcp-session=studio`; for a packaged macOS app, launch it with `open -a /path/to/CHIP-1.app --args --mcp-session=studio`.
+
+- **Arrange bars:** “Make this Blank Canvas four bars long.” `preview_edit` can append empty bars or repeat an existing bar in playback ORDER without overwriting unused patterns.
+- **Edit one note or several:** “Raise the score note I just clicked by a semitone, and shorten the next note.” `get_song_context` reads the actual score selection and cursor, and `preview_edit` batches changes. Bars follow playback order; choose an occurrence explicitly if the selected pattern repeats. By default, editing that bar leaves the other occurrences alone.
+- **Add an accompaniment:** “Add a tense, sparse bass to bars 5–8; preserve the lead and resolve at the end.” The client interprets the prompt; `propose_accompaniment` can stage a monophonic harmony, bass, or both without a separate analysis call. `analyze_harmony` on its own only reads. No API key is required in CHIP-1.
+- **Review, listen, and approve:** The approval dialog shows ORDER before and after and lets you expand any changed bar to inspect individual notes. The client can page through the same changes with `get_preview_details`. With normal playback stopped and audio available, audition the original and proposed versions. The proposed playback must start for that exact preview before approval can be requested. Applying it makes one Undo step and never auto-saves.
+
+The bridge only forwards requests over a private same-user socket; it does not load the editor or audio engine. It does not open an HTTP server or expose arbitrary file or shell access. Start it only for clients you trust with the open song. Windows MCP is not supported yet. See the [tool contracts](https://github.com/hyein-cbio/chip-1/blob/main/ROADMAP.md#mcp-editing) for the first version's scope.
+
+## Roadmap
+
+See the [roadmap](https://github.com/hyein-cbio/chip-1/blob/main/ROADMAP.md) for deferred sound engines and MCP follow-ups.
 
 ## Tests
 
@@ -153,4 +206,4 @@ CHIP-1 is licensed under the **GNU Affero General Public License v3.0 (`AGPL-3.0
 
 - **Your Music Belongs 100% to You**: Songs (`.chip.json`), MML scores, and exported `.wav` audio created with CHIP-1 are **not** subject to the AGPL. Artists, musicians, YouTubers, and indie game developers are completely free to use their creations in personal or commercial projects without attribution or royalties.
 - **Commercial / Dual Licensing**: If you wish to embed, modify, or host CHIP-1 inside a closed-source commercial application or proprietary web service (SaaS) without AGPL-3.0 source-disclosure obligations, please contact the author to arrange a commercial license.
-- **Third-Party Components**: CHIP-1 depends on permissively licensed open-source packages (`tui` under `Apache-2.0`; `vexflow` under `MIT`; `tetorica-fm2612` runtime and its `ymfm`, MAME Game Boy, JSNES, and `chips/m6581` cores under `BSD-3-Clause`, `Apache-2.0`, and `zlib`).
+- **Third-Party Components**: See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for sound core credits and license locations. [ChipTune Studio](https://github.com/djgene01/ChipTuneStudio) (MIT) was a reference for which chips to support; no code, songs, or samples were copied from it.

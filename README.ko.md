@@ -8,7 +8,7 @@
 
 ## 실제 오픈소스 하드웨어 사운드 칩
 
-사운드 엔진 6종을 재생 중에도 바꿀 수 있습니다 (`Ctrl+I`):
+사운드 엔진 12종(에뮬레이션 칩 11종과 내장 DSP)을 재생 중에도 바꿀 수 있습니다 (`Ctrl+I`):
 
 | 칩 | 오픈소스 코어 | 음색 |
 | --- | --- | --- |
@@ -17,7 +17,15 @@
 | **Yamaha YM2413 OPLL** | `ymfm` WASM (`BSD-3-Clause`) | MSX / 마스터 시스템 / 패미컴 VRC7의 2-OP FM (ROM 음색 15종 + 리듬 드럼) |
 | **Commodore 64 SID 6581** | `chips/m6581` WASM (`zlib`) | 3보이스 펄스/톱니/삼각파 + 레조넌스 아날로그 로우패스 필터 |
 | **Sega Genesis YM2612** | `ymfm` WASM (`BSD-3-Clause`) | 메가 드라이브 4-OP FM (`fm-lead`, `fm-bass`, `fm-electric-piano`, `four-op-brass`) |
+| **Sega SN76489 PSG** (`segapsg`) | Tetorica Sega PSG WASM (`BSD-3-Clause`) | 마스터 시스템의 사각파와 노이즈, 게임 기어 방식 스테레오 |
+| **AY-3-8910** (`ay8910`) | MAME WASM (`BSD-3-Clause`) | ZX 스펙트럼 128 / MSX / CPC의 사각파 |
+| **PC Engine HuC6280** (`huc6280`) | MAME WASM (`BSD-3-Clause`) | 32샘플 5비트 스테레오 웨이브테이블과 노이즈 |
+| **AdLib YM3812 / OPL2** (`ym3812`) | `ymfm` WASM (`BSD-3-Clause`) | 2오퍼레이터 모노 FM |
+| **Sound Blaster 16 YMF262 / OPL3** (`ymf262`) | `ymfm` WASM (`BSD-3-Clause`) | 2·4오퍼레이터 패치를 지원하는 스테레오 FM |
+| **Sharp X68000 YM2151 / OPM** (`ym2151`) | `ymfm` WASM (`BSD-3-Clause`) | 4오퍼레이터 스테레오 FM |
 | **CHIP-1 내장 DSP** | 순수 TypeScript (`AGPL-3.0`) | 외부 의존성 없는 PolyBLEP & LFSR 하이브리드 신스 |
+
+추가된 칩도 칩 전체의 하드웨어 채널 대신 CHIP-1의 기존 멜로디 3트랙과 드럼 1트랙을 사용합니다. Sega PSG와 HuC6280의 일부 타악기는 칩의 노이즈로, 나머지 드럼 소리는 내장 키트로 냅니다. 엔진을 바꿔도 악보는 그대로이며 선택한 엔진은 곡 파일에 저장됩니다.
 
 ## 손으로 쓰는 2-패스 악보 (`음정 모드` → `박자 모드`)
 
@@ -108,7 +116,7 @@ macOS에서 `clang`을 사용할 수 있으면 처음 실행할 때 저지연 Co
 ```bash
 node src/index.ts                                      # Overworld Quest (NES 2A03)로 시작
 node src/index.ts --preset c64                         # overworld | lullaby | neon | boss | c64 | blank
-node src/index.ts --chip ym2413                        # nes | gameboy | ym2413 | sid | ym2612 | dsp
+node src/index.ts --preset neon --chip ym2151          # X68000 FM으로 재생 (전체 엔진 ID는 --help 참고)
 node src/index.ts songs/my-song.chip.json              # 저장한 곡을 경로로 열기
 node src/index.ts songs/my-song.chip.json --export-wav out.wav
 node src/index.ts --export-score out.html --theme neon --no-audio
@@ -137,7 +145,52 @@ open out/CHIP-1-darwin-arm64/CHIP-1.app  # Apple Silicon 예시
 npm run desktop:make      # 현재 OS용 설치 파일 만들기 (macOS는 DMG)
 ```
 
-패키징한 앱에는 Node.js를 따로 설치할 필요가 없습니다. 곡과 내보낸 파일은 문서 폴더의 `CHIP-1` 아래에 저장합니다. macOS 패키지에는 CoreAudio 재생 도구가 포함되며, Windows와 Linux의 데스크톱 앱은 아직 외부 재생 도구가 필요합니다. 로컬 빌드에는 공개 배포용 서명과 공증이 적용되지 않습니다. GitHub 데스크톱 릴리스 워크플로는 비활성 상태입니다.
+패키징한 앱에는 Node.js를 따로 설치할 필요가 없습니다. 곡과 내보낸 파일은 문서 폴더의 `CHIP-1` 아래에 저장합니다. macOS 패키지에는 CoreAudio 재생 도구가 포함되며, Windows와 Linux의 데스크톱 앱은 아직 외부 재생 도구가 필요합니다. 설치 파일에는 공개 배포용 서명과 공증이 적용되지 않습니다.
+
+### 데스크톱 앱 수동 릴리스
+
+[Desktop Release 워크플로](.github/workflows/desktop-release.yml)는 수동으로 실행할 때만 동작합니다. 브랜치나 태그를 푸시해도 빌드나 배포가 자동으로 시작되지는 않습니다. 워크플로가 기본 브랜치에 올라간 뒤, 배포할 커밋의 `package.json` 버전과 일치하는 `vMAJOR.MINOR.PATCH` 태그를 푸시하세요. 그다음 **Actions → Desktop Release → Run workflow**에서 태그를 입력하고, 초안을 만들려면 **Publish immediately**를 선택하지 않은 채 실행하세요. GitHub CLI로도 실행할 수 있습니다.
+
+```bash
+gh workflow run desktop-release.yml -f tag=v0.1.0 -f publish=false
+```
+
+네 빌드가 모두 타입 검사와 테스트를 통과해야 GitHub 릴리스가 생성됩니다. 설치 파일은 Windows x64(`.exe`), macOS Apple Silicon(`.dmg`), macOS Intel(`.dmg`), Debian/Ubuntu Linux x64(`.deb`)입니다. GitHub Releases에서 초안을 확인한 뒤 공개하거나, 처음부터 **Publish immediately**를 선택해 바로 공개할 수 있습니다. 동일한 태그의 기존 릴리스는 덮어쓰지 않습니다.
+
+## MCP 편집 (macOS 및 Linux)
+
+MCP는 기본적으로 꺼져 있습니다. 세션 이름을 지정해 편집기를 시작한 뒤, MCP 클라이언트에서 같은 이름으로 별도의 stdio 브리지를 실행하도록 설정하세요.
+
+```bash
+npm run build
+npm start -- --preset neon --mcp-session studio
+```
+
+클라이언트 설정 예시입니다. 경로는 로컬 저장소의 절대 경로로 바꾸세요.
+
+```json
+{
+  "mcpServers": {
+    "chip-1": {
+      "command": "node",
+      "args": ["/absolute/path/to/chip-1/dist/index.js", "mcp", "--session", "studio"]
+    }
+  }
+}
+```
+
+CLI를 설치했다면 `chip-1 mcp --session studio`로도 연결할 수 있습니다. Electron 개발 앱은 `npm run desktop:dev -- --mcp-session=studio`, 패키징한 macOS 앱은 `open -a /path/to/CHIP-1.app --args --mcp-session=studio`로 시작하세요.
+
+- **마디 구성:** “빈 곡을 4마디로 만들어 줘.” `preview_edit`는 기존 패턴을 덮어쓰지 않고 재생 순서(ORDER) 끝에 빈 마디를 추가하거나 기존 마디를 반복할 수 있습니다.
+- **선택한 음표 하나 또는 여러 개 편집:** “방금 악보에서 클릭한 음을 반음 올리고 다음 음은 짧게 해 줘.” `get_song_context`는 실제 선택과 커서 위치를 읽고, `preview_edit`는 변경을 묶습니다. 마디는 재생 순서대로 셉니다. 선택한 패턴이 반복되면 어느 마디인지 지정하고, 기본적으로 다른 반복은 그대로 둡니다.
+- **반주 추가:** “5~8마디에 긴장감 있는 성긴 베이스를 넣고, 리드는 그대로 두고 마지막에 해결해 줘.” 클라이언트가 프롬프트를 해석하면 `propose_accompaniment`는 별도 분석 호출 없이 단음 화성이나 베이스를 제안합니다. `analyze_harmony`만 호출하면 곡은 읽기만 합니다. CHIP-1에는 API 키가 필요 없습니다.
+- **변경 확인·미리 듣기·승인:** 승인창에 재생 순서의 변경 전후가 표시되며, 바뀐 마디를 펼쳐 음표별 차이를 볼 수 있습니다. 클라이언트는 `get_preview_details`로 같은 변경을 페이지별로 읽을 수 있습니다. 일반 재생을 멈추고 오디오 장치를 이용할 수 있을 때 원본과 수정안을 들어보세요. 적용할 프리뷰의 수정안 재생을 먼저 시작해야 승인을 요청할 수 있습니다. 적용한 편집은 한 번에 되돌릴 수 있으며 자동 저장하지 않습니다.
+
+브리지는 편집기나 오디오 엔진을 불러오지 않고, 같은 사용자만 접근할 수 있는 로컬 소켓으로 요청만 전달합니다. HTTP 서버를 열지 않으며, 임의 파일 접근이나 셸 실행은 지원하지 않습니다. 열린 곡을 맡길 수 있는 클라이언트에만 연결하세요. Windows에서는 아직 지원하지 않습니다. 첫 버전의 범위는 [도구 설명](https://github.com/hyein-cbio/chip-1/blob/main/ROADMAP.md#mcp-editing)을 참고하세요.
+
+## 로드맵
+
+추가를 보류한 음원과 MCP 후속 작업은 [로드맵](https://github.com/hyein-cbio/chip-1/blob/main/ROADMAP.md)을 참고하세요.
 
 ## 테스트
 
@@ -153,4 +206,4 @@ CHIP-1은 **GNU Affero General Public License v3.0 (`AGPL-3.0-only`)** 으로 �
 
 - **여러분이 만든 음악은 온전히 여러분의 것입니다**: CHIP-1으로 만든 곡(`.chip.json`), MML 악보, 내보낸 `.wav` 오디오에는 AGPL이 적용되지 **않습니다**. 아티스트, 뮤지션, 유튜버, 인디 게임 개발자 모두 출처 표기나 로열티 없이 개인 작업과 상업 프로젝트에 자유롭게 쓸 수 있습니다.
 - **상업 / 듀얼 라이선스**: AGPL-3.0의 소스 공개 의무 없이 CHIP-1을 비공개 상용 애플리케이션이나 독점 웹 서비스(SaaS)에 넣거나, 고치거나, 호스팅하려면 저작자에게 연락해 상업 라이선스를 협의하세요.
-- **서드파티 구성 요소**: CHIP-1은 허용적 라이선스의 오픈소스 패키지를 사용합니다 (`tui`는 `Apache-2.0`, `vexflow`는 `MIT`, `tetorica-fm2612` 런타임과 그 안의 `ymfm`, MAME Game Boy, JSNES, `chips/m6581` 코어는 `BSD-3-Clause`, `Apache-2.0`, `zlib`).
+- **서드파티 구성 요소**: 사운드 코어의 출처와 라이선스 위치는 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)를 참고하세요. [ChipTune Studio](https://github.com/djgene01/ChipTuneStudio)(MIT)의 지원 칩 목록을 참고했으며 코드, 곡, 샘플은 가져오지 않았습니다.
