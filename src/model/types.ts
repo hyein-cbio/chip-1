@@ -1,6 +1,7 @@
 export type ChannelId = 0 | 1 | 2 | 3;
 
-export type ChipEngineId = "nes" | "gameboy" | "ym2413" | "sid" | "ym2612" | "dsp";
+export type ExpansionChipId = "segapsg" | "ay8910" | "huc6280" | "ym3812" | "ymf262" | "ym2151";
+export type ChipEngineId = "nes" | "gameboy" | "ym2413" | "sid" | "ym2612" | "dsp" | ExpansionChipId;
 
 export interface ChipEngineInfo {
   id: ChipEngineId;
@@ -59,6 +60,54 @@ export const CHIP_ENGINES: readonly ChipEngineInfo[] = [
     core: "Built-in Pure TypeScript",
     license: "AGPL-3.0-only",
     vibe: "Zero-dependency built-in 8-bit PolyBLEP & LFSR Synth",
+  },
+  {
+    id: "segapsg",
+    name: "Sega SN76489 PSG",
+    shortName: "SN76489",
+    core: "tetorica-fm2612 / Sega PSG WASM",
+    license: "BSD-3-Clause",
+    vibe: "Master System / Game Gear (3 Square + Noise)",
+  },
+  {
+    id: "ay8910",
+    name: "General Instrument AY-3-8910",
+    shortName: "AY-3-8910",
+    core: "tetorica-fm2612 / MAME WASM",
+    license: "BSD-3-Clause",
+    vibe: "ZX Spectrum 128 / MSX / CPC (3 Square)",
+  },
+  {
+    id: "huc6280",
+    name: "PC Engine HuC6280",
+    shortName: "HuC6280",
+    core: "tetorica-fm2612 / MAME WASM",
+    license: "BSD-3-Clause",
+    vibe: "PC Engine / TurboGrafx-16 (5-bit Stereo Wavetables)",
+  },
+  {
+    id: "ym3812",
+    name: "AdLib YM3812 OPL2",
+    shortName: "OPL2 FM",
+    core: "tetorica-fm2612 / ymfm WASM",
+    license: "BSD-3-Clause",
+    vibe: "AdLib / Sound Blaster (2-Op Mono FM)",
+  },
+  {
+    id: "ymf262",
+    name: "Sound Blaster 16 YMF262 OPL3",
+    shortName: "OPL3 FM",
+    core: "tetorica-fm2612 / ymfm WASM",
+    license: "BSD-3-Clause",
+    vibe: "Sound Blaster 16 (2-/4-Op Stereo FM)",
+  },
+  {
+    id: "ym2151",
+    name: "Sharp X68000 YM2151 OPM",
+    shortName: "YM2151 FM",
+    core: "tetorica-fm2612 / ymfm WASM",
+    license: "BSD-3-Clause",
+    vibe: "Sharp X68000 / Arcade (4-Op Stereo FM)",
   },
 ];
 
