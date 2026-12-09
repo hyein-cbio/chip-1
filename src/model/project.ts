@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { MAX_SONG_FILE_BYTES, normalizeSong, SongFormatError } from "./songSchema.ts";
+import { overlapsTriplets, tripletsIn, validateTripletOverlaps } from "./triplets.ts";
 import { cloneSong, type ChannelId, type Note, type Pattern, type Song } from "./types.ts";
 
 export class UndoStack {
@@ -65,7 +66,7 @@ export function findNoteAt(notes: readonly Note[], step: number, pitch: number):
 export function canMoveNote(
   pattern: Pattern, channel: ChannelId, note: Note, step: number, pitch: number,
 ): boolean {
-  if (step < 0 || step + note.length > pattern.steps) return false;
+  if (step < 0 || step + note.length > pattern.steps || overlapsTriplets(pattern, channel, step, note.length)) return false;
   const notes = pattern.notes[channel];
   return notes.includes(note) && !notes.some((other) =>
     other !== note &&
@@ -94,7 +95,9 @@ export function toggleNoteInPattern(
     return { added: false };
   }
 
-  let length = channelId === 3 ? 1 : Math.max(1, Math.min(defaultLength, pattern.steps - step));
+  if (overlapsTriplets(pattern, channelId, step, 1)) return { added: false };
+  const nextGroupStep = tripletsIn(pattern, channelId).find(group => group.step > step)?.step ?? pattern.steps;
+  let length = channelId === 3 ? 1 : Math.max(1, Math.min(defaultLength, nextGroupStep - step));
 
   // Melodic lanes are monophonic. Replace notes at the same step and trim either colliding tail.
   if (channelId !== 3) {
@@ -132,7 +135,8 @@ export function adjustNoteLength(
   const note = findNoteAt(pattern.notes[channelId], step, pitch);
   if (!note) return null;
   const nextStep = pattern.notes[channelId].reduce((next, other) =>
-    other.step > note.step ? Math.min(next, other.step) : next, pattern.steps);
+    other.step > note.step ? Math.min(next, other.step) : next,
+    tripletsIn(pattern, channelId).find(group => group.step > note.step)?.step ?? pattern.steps);
   note.length = Math.max(1, Math.min(nextStep - note.step, note.length + delta));
   return note;
 }
@@ -255,10 +259,12 @@ function isCurrentRevision(previous: SongFileRevision): boolean {
 }
 
 function serializeSongForFile(song: Song): string {
-  const indented = JSON.stringify(song, null, 2);
+  validateTripletOverlaps(song);
+  const file = { ...song, version: song.patterns.some(pattern => pattern.triplets) ? 2 : 1 };
+  const indented = JSON.stringify(file, null, 2);
   if (Buffer.byteLength(indented, "utf8") <= MAX_SONG_FILE_BYTES) return indented;
 
-  const compact = JSON.stringify(song);
+  const compact = JSON.stringify(file);
   const bytes = Buffer.byteLength(compact, "utf8");
   if (bytes > MAX_SONG_FILE_BYTES) {
     throw new SongFormatError(`file too large: ${bytes} bytes (maximum ${MAX_SONG_FILE_BYTES})`);

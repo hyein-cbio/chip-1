@@ -1,3 +1,4 @@
+import { setTriplets, TripletError, validateTriplet, validateTripletOverlaps } from "./triplets.ts";
 import { SCALE_MAP } from "./theory.ts";
 import {
   BASS_STYLES,
@@ -16,6 +17,8 @@ import {
   type PulseDuty,
   type ScaleId,
   type Song,
+  type TripletGroup,
+  type TripletSlot,
   STEPS_PER_PATTERN,
 } from "./types.ts";
 
@@ -102,7 +105,31 @@ function normalizeNote(raw: unknown, channelId: ChannelId): Note | null {
   };
 }
 
-function normalizePattern(raw: unknown, index: number): Pattern {
+function normalizeTriplet(raw: unknown, location: string): TripletGroup {
+  const invalid = (reason: string): never => { throw new SongFormatError(`${location}: ${reason}`); };
+  if (!isRecord(raw)) return invalid("expected a triplet object");
+  const step = finiteNumber(raw.step);
+  const spanSteps = finiteNumber(raw.spanSteps);
+  if (step === null || spanSteps === null) return invalid("expected numeric step and spanSteps");
+  if (!Array.isArray(raw.slots)) return invalid("expected a slots array");
+  if (raw.slots.length !== 3) return invalid(`expected 3 slots, got ${raw.slots.length}`);
+  const slots = raw.slots.map((slot: unknown, i): TripletSlot => {
+    if (isRecord(slot)) {
+      if (slot.type === "rest" && slot.tie === undefined) return { type: "rest" };
+      const pitch = finiteNumber(slot.pitch);
+      const velocity = finiteNumber(slot.velocity);
+      if (slot.type === "note" && pitch !== null && velocity !== null && (slot.tie === undefined || typeof slot.tie === "boolean")) {
+        return { type: "note", pitch, velocity, ...(slot.tie ? { tie: true } : {}) };
+      }
+    }
+    return invalid(`slot ${i + 1}: expected a note or untied rest`);
+  }) as TripletGroup["slots"];
+  const group = { step, spanSteps, slots };
+  validateTriplet(group, STEPS_PER_PATTERN, `${location}, step ${step + 1}`);
+  return group;
+}
+
+function normalizePattern(raw: unknown, index: number, version: 1 | 2): Pattern {
   const r = isRecord(raw) ? raw : {};
   const lanes = Array.isArray(r.notes) ? r.notes : [];
   const notes = ([0, 1, 2, 3] as const).map((chId) => {
@@ -115,19 +142,32 @@ function normalizePattern(raw: unknown, index: number): Pattern {
     }
     return out.sort((a, b) => a.step - b.step || a.pitch - b.pitch);
   }) as Pattern["notes"];
-  return {
+  const pattern: Pattern = {
     id: sanitizeText(r.id, `P${index + 1}`, 8),
     name: sanitizeText(r.name, `Pattern ${index + 1}`, 32),
     steps: STEPS_PER_PATTERN,
     notes,
   };
+  if (r.triplets !== undefined) {
+    if (version !== 2 || !Array.isArray(r.triplets) || r.triplets.length !== 3) {
+      throw new SongFormatError(`Pattern ${index + 1}: triplets require version 2 and three melodic lanes`);
+    }
+    for (const channel of [0, 1, 2] as const) {
+      const lane = r.triplets[channel];
+      const location = `Pattern ${index + 1}, track ${channel + 1}`;
+      if (!Array.isArray(lane) || lane.length > STEPS_PER_PATTERN) throw new SongFormatError(`${location}: invalid triplet lane`);
+      setTriplets(pattern, channel, lane.map((group, i) => normalizeTriplet(group, `${location}, group ${i + 1}`)));
+    }
+  }
+  return pattern;
 }
 
 export function normalizeSong(raw: unknown): Song {
   if (!isRecord(raw)) throw new SongFormatError("expected a JSON object");
-  if (raw.version !== 1) {
+  const fileVersion = raw.version;
+  if (fileVersion !== 1 && fileVersion !== 2) {
     const version = finiteNumber(raw.version);
-    throw new SongFormatError(version === null ? "unsupported version (expected 1)" : `unsupported version ${version}`);
+    throw new SongFormatError(version === null ? "unsupported version (expected 1 or 2)" : `unsupported version ${version}`);
   }
   if (!Array.isArray(raw.patterns) || raw.patterns.length === 0) {
     throw new SongFormatError("missing patterns");
@@ -137,7 +177,14 @@ export function normalizeSong(raw: unknown): Song {
   if (raw.patterns.length > MAX_PATTERNS) {
     throw new SongFormatError(`too many patterns (maximum ${MAX_PATTERNS})`);
   }
-  const patterns = raw.patterns.map(normalizePattern);
+  const rawPatterns = raw.patterns;
+  const checked = <T>(fn: () => T): T => {
+    try { return fn(); } catch (err) {
+      if (err instanceof TripletError) throw new SongFormatError(err.message);
+      throw err;
+    }
+  };
+  const patterns = checked(() => rawPatterns.map((pattern, i) => normalizePattern(pattern, i, fileVersion)));
   const channelsRaw = raw.channels;
   const channels = createDefaultChannels().map((def, i) =>
     normalizeChannel(channelsRaw[i], def),
@@ -149,8 +196,8 @@ export function normalizeSong(raw: unknown): Song {
   }
   const root = finiteNumber(raw.rootNote);
 
-  return {
-    version: 1,
+  const song: Song = {
+    version: fileVersion,
     title: sanitizeText(raw.title, "Untitled Chip", MAX_TITLE_LENGTH),
     chip: isChipEngineId(raw.chip) ? raw.chip : "nes",
     bpm: clampInt(raw.bpm, 60, 240, 120),
@@ -164,4 +211,6 @@ export function normalizeSong(raw: unknown): Song {
     patterns,
     order: order.length > 0 ? order : [0],
   };
+  checked(() => validateTripletOverlaps(song));
+  return song;
 }

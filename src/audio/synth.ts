@@ -9,6 +9,8 @@ import type {
   PulseDuty,
   Song,
 } from "../model/types.ts";
+import { gridFrame, scheduleTriplets, type TripletAttack } from "./timing.ts";
+import { STEPS_PER_PATTERN } from "../model/types.ts";
 import { createHardwareChipDriver, type HardwareChipDriver } from "./chips.ts";
 
 export const SAMPLE_RATE = 44100;
@@ -92,6 +94,7 @@ function smoothTriangle(phase: number): number {
 
 export class ChipSynth {
   private song: Song;
+  private readonly timelineStartBar: number;
   private playing = false;
   private mode: PlayMode = "pattern";
   private activePatternIndex = 0;
@@ -99,6 +102,10 @@ export class ChipSynth {
   private currentStep = 0;
   private sampleInStep = 0;
   private stepTriggered = false;
+  private tripletAttacks: TripletAttack[] = [];
+  private tripletIndex = 0;
+  private stepStartFrame = 0;
+  private stepFrameCount = 0;
 
   // Real open-source WASM hardware chip driver (null when using built-in "dsp")
   private hwDriver: HardwareChipDriver | null = null;
@@ -130,7 +137,8 @@ export class ChipSynth {
   private hwBufL = new Float32Array(2048);
   private hwBufR = new Float32Array(2048);
 
-  constructor(song: Song) {
+  constructor(song: Song, timelineStartBar = 0) {
+    this.timelineStartBar = timelineStartBar;
     this.song = song;
   }
 
@@ -215,6 +223,7 @@ export class ChipSynth {
 
   public setSong(song: Song): void {
     this.song = song;
+    this.stepTriggered = false;
     if (this.activePatternIndex >= song.patterns.length) {
       this.activePatternIndex = 0;
     }
@@ -225,6 +234,7 @@ export class ChipSynth {
 
   public setPlayMode(mode: PlayMode): void {
     this.mode = mode;
+    this.stepTriggered = false;
     if (mode === "song" && this.song.order.length > 0) {
       this.orderIndex = Math.min(this.orderIndex, this.song.order.length - 1);
     }
@@ -232,9 +242,16 @@ export class ChipSynth {
 
   public setActivePattern(index: number): void {
     this.activePatternIndex = Math.max(0, Math.min(this.song.patterns.length - 1, index));
+    if (this.mode === "pattern") this.stepTriggered = false;
+  }
+
+  public seekOrderIndex(index: number): void {
+    this.resetToStart();
+    this.setOrderIndex(index);
   }
 
   public setOrderIndex(index: number): void {
+    if (this.mode === "song") this.stepTriggered = false;
     if (this.song.order.length === 0) {
       this.orderIndex = 0;
       return;
@@ -265,16 +282,16 @@ export class ChipSynth {
     return Math.max(0, Math.min(this.song.patterns.length - 1, this.activePatternIndex));
   }
 
-  /** Frame count for one pass, using the same per-step rounding as playback. */
+  /** Frame count for one pass, using the same rounded grid boundaries as playback. */
   public getCycleFrameCount(): number {
     const indices = this.mode === "song" && this.song.order.length > 0
       ? this.song.order
       : [this.activePatternIndex];
     let frames = 0;
-    for (const i of indices) {
-      const steps = this.song.patterns[i]?.steps ?? 16;
-      for (let step = 0; step < steps; step++) frames += this.getStepSamples(step);
-    }
+    indices.forEach((i, bar) => {
+      const step = (bar + (this.mode === "song" ? this.timelineStartBar : 0)) * STEPS_PER_PATTERN;
+      frames += this.frameAt(step + (this.song.patterns[i]?.steps ?? STEPS_PER_PATTERN)) - this.frameAt(step);
+    });
     return frames;
   }
 
@@ -381,12 +398,40 @@ export class ChipSynth {
     this.previewVoices.push(voice);
   }
 
-  private getStepSamples(stepIndex: number): number {
-    const base = (SAMPLE_RATE * 60) / Math.max(40, this.song.bpm) / 4;
-    const swing = this.song.swing ?? 0;
-    if (swing <= 0) return Math.max(256, Math.round(base));
-    const factor = stepIndex % 2 === 0 ? 1 + swing : 1 - swing;
-    return Math.max(256, Math.round(base * factor));
+  private barStep(): number {
+    return this.mode === "song" ? (this.timelineStartBar + this.orderIndex) * STEPS_PER_PATTERN : 0;
+  }
+
+  private frameAt(step: number): number {
+    return Math.round(gridFrame(step, this.song.bpm, this.song.swing ?? 0, SAMPLE_RATE));
+  }
+
+  private triggerTriplets(): number {
+    const frame = this.stepStartFrame + this.sampleInStep;
+    let attack = this.tripletAttacks[this.tripletIndex];
+    while (attack && attack.frame <= frame) {
+      if (attack.frame === frame && this.isChannelAudible(attack.channel)) {
+        this.triggerMelodic(attack.channel, attack.pitch, attack.velocity, attack.endFrame - frame);
+      }
+      attack = this.tripletAttacks[++this.tripletIndex];
+    }
+    return attack ? attack.frame - frame : Infinity;
+  }
+
+  private triggerMelodic(channel: 0 | 1 | 2, pitch: number, velocity: number, frames: number): void {
+    const config = this.song.channels[channel];
+    if (this.hwDriver) {
+      this.hwDriver.noteOn(channel, pitch, velocity, config);
+      const gate = this.hwGates[channel];
+      gate.active = true;
+      gate.remainingSamples = frames;
+      gate.elapsedSamples = 0;
+      gate.basePitch = pitch;
+      gate.style = config.style as MelodicStyle | BassStyle;
+      gate.level = velocity * config.volume;
+    } else {
+      this.channelVoices[channel] = this.makeMelodicVoice(channel, pitch, frames / SAMPLE_RATE, velocity, config, false);
+    }
   }
 
   private isChannelAudible(chId: ChannelId): boolean {
@@ -399,7 +444,12 @@ export class ChipSynth {
   private triggerStep(step: number): void {
     const patIdx = this.getEffectivePatternIndex();
     const pattern = this.song.patterns[patIdx];
-    if (!pattern) return;
+    this.stepStartFrame = this.frameAt(this.barStep() + step);
+    this.stepFrameCount = this.frameAt(this.barStep() + step + 1) - this.stepStartFrame;
+    this.tripletAttacks = pattern?.triplets
+      ? scheduleTriplets(pattern, this.barStep(), this.song.bpm, this.song.swing ?? 0, SAMPLE_RATE) : [];
+    this.tripletIndex = 0;
+    if (!pattern || this.sampleInStep !== 0) return;
 
     const stepSec = 60 / Math.max(40, this.song.bpm) / 4;
 
@@ -430,26 +480,7 @@ export class ChipSynth {
             this.spawnDrum(n.pitch, n.velocity, chCfg.style as DrumStyle);
           }
         } else {
-          const gateSec = Math.max(0.04, n.length * stepSec * 0.92);
-          if (this.hwDriver) {
-            this.hwDriver.noteOn(chId, n.pitch, n.velocity, chCfg);
-            const g = this.hwGates[chId];
-            g.active = true;
-            g.remainingSamples = Math.round(gateSec * SAMPLE_RATE);
-            g.elapsedSamples = 0;
-            g.basePitch = n.pitch;
-            g.style = chCfg.style as MelodicStyle | BassStyle;
-            g.level = n.velocity * chCfg.volume;
-          } else {
-            this.channelVoices[chId] = this.makeMelodicVoice(
-              chId,
-              n.pitch,
-              gateSec,
-              n.velocity,
-              chCfg,
-              false,
-            );
-          }
+          this.triggerMelodic(chId, n.pitch, n.velocity, Math.round(Math.max(0.04, n.length * stepSec * 0.92) * SAMPLE_RATE));
         }
       }
     }
@@ -780,10 +811,9 @@ export class ChipSynth {
           this.triggerStep(this.currentStep);
           this.stepTriggered = true;
         }
-        const stepLen = this.getStepSamples(this.currentStep);
-        const toBoundary = Math.max(1, stepLen - this.sampleInStep);
-        if (toBoundary < chunk) chunk = toBoundary;
+        chunk = Math.min(chunk, Math.max(1, this.stepFrameCount - this.sampleInStep), this.triggerTriplets());
       }
+      for (const gate of this.hwGates) if (gate.active) chunk = Math.min(chunk, gate.remainingSamples);
 
       // Advance hardware channel gates & 8-bit chip arpeggios
       for (let ch = 0 as 0 | 1 | 2; ch < 3; ch = (ch + 1) as 0 | 1 | 2) {
@@ -805,13 +835,16 @@ export class ChipSynth {
           }
         }
 
-        if (g.remainingSamples <= 0) {
-          driver.noteOff(ch);
-          g.active = false;
-        }
       }
 
       driver.renderStereo(this.hwBufL, this.hwBufR, chunk);
+      for (const ch of [0, 1, 2] as const) {
+        const gate = this.hwGates[ch];
+        if (gate.active && gate.remainingSamples <= 0) {
+          driver.noteOff(ch);
+          gate.active = false;
+        }
+      }
 
       const drumCh = this.song.channels[3];
       const drumVol = drumCh.volume * 0.78;
@@ -847,8 +880,7 @@ export class ChipSynth {
 
       if (this.playing) {
         this.sampleInStep += chunk;
-        const stepLen = this.getStepSamples(this.currentStep);
-        if (this.sampleInStep >= stepLen) {
+        if (this.sampleInStep >= this.stepFrameCount) {
           this.sampleInStep = 0;
           this.stepTriggered = false;
           const pat = this.song.patterns[this.getEffectivePatternIndex()];
@@ -905,9 +937,9 @@ export class ChipSynth {
           this.triggerStep(this.currentStep);
           this.stepTriggered = true;
         }
+        if (this.tripletIndex < this.tripletAttacks.length) this.triggerTriplets();
         this.sampleInStep++;
-        const stepLenSamples = this.getStepSamples(this.currentStep);
-        if (this.sampleInStep >= stepLenSamples) {
+        if (this.sampleInStep >= this.stepFrameCount) {
           this.sampleInStep = 0;
           this.stepTriggered = false;
           const pat = this.song.patterns[this.getEffectivePatternIndex()];

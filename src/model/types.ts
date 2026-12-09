@@ -167,15 +167,24 @@ export interface Note {
   velocity: number; // 0.2..1.0
 }
 
+export type TripletSlot = { type: "rest" } | { type: "note"; pitch: number; velocity: number; tie?: boolean };
+
+export interface TripletGroup {
+  step: number;
+  spanSteps: number;
+  slots: [TripletSlot, TripletSlot, TripletSlot];
+}
+
 export interface Pattern {
   id: string;
   name: string;
   steps: number; // default 16
   notes: [Note[], Note[], Note[], Note[]];
+  triplets?: [TripletGroup[], TripletGroup[], TripletGroup[]];
 }
 
 export interface Song {
-  version: 1;
+  version: 1 | 2;
   title: string;
   chip: ChipEngineId;
   bpm: number; // 60..240

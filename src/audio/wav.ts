@@ -109,11 +109,11 @@ export function renderSongToPcm(
 /** Async PCM renderer using the song's selected sound engine. */
 export async function renderSongToPcmWithChip(
   song: Song,
-  options: { mode?: PlayMode; patternIndex?: number; loops?: number; signal?: AbortSignal } = {},
+  options: { mode?: PlayMode; patternIndex?: number; loops?: number; signal?: AbortSignal; timelineStartBar?: number } = {},
 ): Promise<Int16Array> {
   options.signal?.throwIfAborted();
   const copy = cloneSong(song);
-  const synth = new ChipSynth(copy);
+  const synth = new ChipSynth(copy, options.timelineStartBar);
   try {
     await synth.setChipEngine(copy.chip ?? "nes");
     return await renderSynthLoopAsync(

@@ -146,7 +146,7 @@ describe("Untrusted song files", () => {
     assert.deepEqual(song.patterns[0].notes[3], []);
     assert.deepEqual(song.order, [0]);
 
-    assert.throws(() => normalizeSong({ version: 2, patterns: [{}], channels: [] }), SongFormatError);
+    assert.throws(() => normalizeSong({ version: 3, patterns: [{}], channels: [] }), SongFormatError);
     assert.throws(() => normalizeSong({ version: 1, patterns: [], channels: [] }), SongFormatError);
     assert.equal(isChipEngineId("constructor"), false);
     assert.equal(isChipEngineId("sid"), true);
