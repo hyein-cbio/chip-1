@@ -1,8 +1,21 @@
+import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
 import { FusesPlugin } from "@electron-forge/plugin-fuses";
 import { FuseV1Options, FuseVersion } from "@electron/fuses";
 import { buildDesktop, nativeAudio } from "./desktop/build.mjs";
 import { MakerDMG } from "./desktop/maker-dmg.mjs";
+
+// The Linux and Windows makers still use glob 7's callback API. Route just
+// those CommonJS callers to the adapter while the lockfile uses patched glob.
+const legacyGlobCallers = /\/node_modules\/(?:electron-installer-common\/src\/(?:installer|readmetadata)\.js|@electron\/asar\/lib\/crawlfs\.js|rimraf\/rimraf\.js)$/;
+const globAdapter = fileURLToPath(new URL("./desktop/legacy-glob.cjs", import.meta.url));
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    const legacyGlob = specifier === "glob" && context.conditions.includes("require") &&
+      legacyGlobCallers.test(context.parentURL ?? "");
+    return nextResolve(legacyGlob ? globAdapter : specifier, context);
+  },
+});
 
 const runtimeFiles = new Set([
   "", "/", "/package.json", "/LICENSE", "/THIRD_PARTY_NOTICES.md", "/desktop", "/desktop/main.mjs",

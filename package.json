@@ -52,9 +52,11 @@
     "@xterm/xterm": "^6.0.0",
     "electron": "^45.6.1",
     "esbuild": "^0.28.2",
+    "glob": "^14.0.9",
     "typescript": "7.0.2"
   },
   "overrides": {
+    "glob": "$glob",
     "node-gyp": {
       "tar": "^8.1.6"
     }
