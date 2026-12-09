@@ -1371,3 +1371,59 @@ describe("Native audio helper", () => {
     assert.deepEqual(fs.readdirSync(cache), [path.basename(expected)]);
   });
 });
+
+describe("Letter commands", () => {
+  it("keeps every grid and pitch mode letter command", async (t) => {
+    const song = emptySong(2);
+    song.bpm = 120;
+    const ctrl = createChip1App({ initialSong: song, headlessAudio: true });
+    t.after(() => ctrl.dispose());
+    await ctrl.initChip();
+    const app = createTestApp({ ...ctrl.options, columns: 120, rows: 30 });
+    const state = ctrl.state;
+
+    app.type("m");
+    assert.equal(state.song.channels[0].muted, true, "pitch mode m mutes");
+    app.type("M");
+    assert.equal(state.song.channels[0].solo, true, "pitch mode M solos");
+    app.type("j");
+    assert.match(state.statusText, /^Audition: /);
+
+    app.type("v");
+    assert.equal(state.inputMode, "grid");
+    state.cursorStep = 2;
+    state.cursorRow = getChannelRows(state).indexOf(60);
+    app.type("x");
+    assert.deepEqual(state.song.patterns[0].notes[0].map(({ step, pitch }) => [step, pitch]), [[2, 60]]);
+    app.type(".");
+    assert.match(state.statusText, /^Note length → /);
+    app.type("u");
+    app.type("U");
+    assert.equal(state.song.patterns[0].notes[0].length, 1);
+    app.type("+");
+    assert.equal(state.song.bpm, 124);
+    app.type("_");
+    assert.equal(state.song.bpm, 120);
+    app.type("a");
+    assert.equal(state.song.order.length, 3);
+    app.type("A");
+    assert.equal(state.song.order.length, 2);
+    const ghosts = state.showGhostNotes;
+    app.type("g");
+    assert.equal(state.showGhostNotes, !ghosts);
+    app.type("S");
+    assert.equal(state.song.channels[0].solo, false, "grid mode S toggles solo");
+    app.type("C");
+    assert.equal(state.song.patterns[0].notes[0].length, 0);
+    app.type("2");
+    assert.equal(state.activeChannel, 1);
+    app.type("k");
+    assert.equal(state.dialog, "scale");
+    app.press("escape");
+    app.type("N");
+    assert.equal(state.dialog, "rename");
+    app.press("escape");
+    app.type("o");
+    assert.equal(state.dialog, "songs");
+  });
+});

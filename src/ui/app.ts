@@ -1234,10 +1234,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     riff: () => { if (state.inputMode !== "repitch") doRiffGenerate(); },
     open: openSongsDialog,
     scale: () => { state.dialog = "scale"; },
-    rename: () => {
-      state.renameDraft = state.song.title;
-      state.dialog = "rename";
-    },
+    rename: () => openRenameDialog(),
     wav: triggerExportWav,
     score: triggerExportWebScore,
     patch: () => cycleChannelStyle(state),
@@ -1257,6 +1254,121 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     },
     quit: requestQuit,
   });
+
+  const openRenameDialog = (): void => {
+    state.renameDraft = state.song.title;
+    state.dialog = "rename";
+  };
+
+  const auditionCursorRow = (): void => {
+    const pitch = getChannelRows(state)[state.cursorRow];
+    if (pitch === undefined) return;
+    state.synth.triggerPreview(state.activeChannel, pitch, state.defaultNoteLen);
+    const label = state.activeChannel === 3 ? DRUM_LANES[pitch]?.name ?? "Drum" : midiToName(pitch);
+    setStatus(state, state.messages.status.auditionPitch(label), "info");
+  };
+
+  const toggleGridNote = (): void => {
+    const pitch = getChannelRows(state)[state.cursorRow];
+    if (pitch === undefined) return;
+    state.undo.push(state.song);
+    const res = toggleNoteInPattern(getActivePattern(state), state.activeChannel, state.cursorStep, pitch, state.defaultNoteLen);
+    syncCursorRowToPitch(state, pitch);
+    if (res.added) state.synth.triggerPreview(state.activeChannel, pitch, state.defaultNoteLen);
+  };
+
+  const changeGridNoteLength = (delta: number): void => {
+    const pattern = getActivePattern(state);
+    const pitch = getChannelRows(state)[state.cursorRow];
+    const note = pitch === undefined || state.activeChannel === 3 ? undefined
+      : findNoteAt(pattern.notes[state.activeChannel], state.cursorStep, pitch);
+    if (!note) {
+      state.defaultNoteLen = clamp(state.defaultNoteLen + delta, 1, 16);
+      setStatus(state, state.messages.status.defaultNoteLength(state.defaultNoteLen), "info");
+      return;
+    }
+    const before = cloneSong(state.song);
+    const length = note.length;
+    adjustNoteLength(pattern, state.activeChannel, note.step, note.pitch, delta);
+    // Record Undo only for a real change, so a key at the length limit keeps Redo intact.
+    if (note.length !== length) state.undo.push(before);
+    state.defaultNoteLen = Math.min(note.length, STEPS_PER_PATTERN);
+    setStatus(state, state.messages.status.noteLength(note.length), "info");
+  };
+
+  const clonePatternToNext = (): void => {
+    const nextIdx = (state.activePattern + 1) % state.song.patterns.length;
+    const src = getActivePattern(state);
+    const copyScore = (dst: typeof src) => {
+      dst.notes = structuredClone(src.notes);
+      if (src.triplets) dst.triplets = structuredClone(src.triplets);
+      else delete dst.triplets;
+    };
+    if (!canEditTripletSong(state, draft => copyScore(draft.patterns[nextIdx]))) return;
+    state.undo.push(state.song);
+    const dst = state.song.patterns[nextIdx];
+    copyScore(dst);
+    state.synth.setSong(state.song);
+    dst.name = `${src.name} var`;
+    state.activePattern = nextIdx;
+    state.patternPageAnchor = null;
+    state.synth.setActivePattern(nextIdx);
+    setStatus(state, state.messages.status.patternCloned(src.id, dst.id), "ok");
+  };
+
+  const clearActiveChannel = (): void => {
+    const pattern = getActivePattern(state);
+    state.undo.push(state.song);
+    pattern.notes[state.activeChannel] = [];
+    if (state.activeChannel !== 3) setTriplets(pattern, state.activeChannel, []);
+    state.synth.setSong(state.song);
+    setStatus(state, state.messages.status.channelCleared(state.song.channels[state.activeChannel].name, pattern.id), "info");
+  };
+
+  // Each command runs for every character of its key string.
+  type CharCommand = readonly [keys: string, run: (ch: string) => void];
+  const charCommands = (entries: readonly CharCommand[]) =>
+    new Map(entries.flatMap(([keys, run]) => [...keys].map((key) => [key, run] as const)));
+  const sharedCommands: readonly CharCommand[] = [
+    ["oO", openSongsDialog],
+    ["kK", () => { state.dialog = "scale"; }],
+    ["lL", () => toggleScaleLock(state)],
+    ["nN", openRenameDialog],
+    ["jJ", auditionCursorRow],
+    ["u", undoEdit],
+    ["U", redoEdit],
+  ];
+  const penCommands = charCommands([
+    ...sharedCommands,
+    ["gG", () => cycleChannelStyle(state)],
+    ["m", () => toggleChannelMix(state, state.activeChannel, "muted")],
+    ["M", () => toggleChannelMix(state, state.activeChannel, "solo")],
+  ]);
+  const gridCommands = charCommands([
+    ...sharedCommands,
+    ["x", toggleGridNote],
+    ["1234", (ch) => selectChannel(state, (Number(ch) - 1) as ChannelId)],
+    ["mM", () => toggleChannelMix(state, state.activeChannel, "muted")],
+    ["sS", () => toggleChannelMix(state, state.activeChannel, "solo")],
+    [",<", () => changeGridNoteLength(-1)],
+    [".>", () => changeGridNoteLength(1)],
+    ["wW", () => cycleChannelStyle(state)],
+    ["dD", () => cycleChannelDuty(state)],
+    ["-_", () => changeTempo(state, -1)],
+    ["+=", () => changeTempo(state, 1)],
+    ["a", () => appendOrderPattern(state)],
+    ["A", () => removeOrderSlot(state, state.song.order.length - 1)],
+    ["c", clonePatternToNext],
+    ["C", clearActiveChannel],
+    ["rR", doRiffGenerate],
+    ["gG", () => toggleGhostNotes(state)],
+    ["eE", triggerExportWav],
+  ]);
+  const runCharCommand = (commands: ReadonlyMap<string, (ch: string) => void>, ch: string): boolean => {
+    const run = commands.get(ch);
+    run?.(ch);
+    return run !== undefined;
+  };
 
   const keys = (key: Key): boolean => {
     if (key.mouse?.action !== "drag") state.swingDrag = false;
@@ -1818,193 +1930,11 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       }
 
       // I. Non-conflicting DAW quick commands in PEN Mode
-      if (ch === "g" || ch === "G") {
-        cycleChannelStyle(state);
-        return true;
-      }
-      if (ch === "j" || ch === "J") {
-        const pitch = rows[state.cursorRow];
-        if (pitch !== undefined) {
-          state.synth.triggerPreview(state.activeChannel, pitch, state.defaultNoteLen);
-          setStatus(state, state.messages.status.auditionPitch(midiToName(pitch)), "info");
-        }
-        return true;
-      }
-      if (ch === "m" || ch === "M") {
-        toggleChannelMix(state, state.activeChannel, ch === "m" ? "muted" : "solo");
-        return true;
-      }
-      if (ch === "o" || ch === "O") {
-        openSongsDialog();
-        return true;
-      }
-      if (ch === "k" || ch === "K") {
-        state.dialog = "scale";
-        return true;
-      }
-      if (ch === "l" || ch === "L") {
-        toggleScaleLock(state);
-        return true;
-      }
-      if (ch === "n" || ch === "N") {
-        state.renameDraft = state.song.title;
-        state.dialog = "rename";
-        return true;
-      }
-      if (ch === "u") {
-        undoEdit();
-        return true;
-      }
-      if (ch === "U") {
-        redoEdit();
-        return true;
-      }
-      return false;
+      return runCharCommand(penCommands, ch);
     }
 
     // 6. GRID MODE (classic 2D Piano Roll cursor shortcuts)
-    if (ch === "x") {
-      const pitch = rows[state.cursorRow];
-      if (pitch !== undefined) {
-        state.undo.push(state.song);
-        const res = toggleNoteInPattern(
-          pattern,
-          state.activeChannel,
-          state.cursorStep,
-          pitch,
-          state.defaultNoteLen,
-        );
-        syncCursorRowToPitch(state, pitch);
-        if (res.added) {
-          state.synth.triggerPreview(state.activeChannel, pitch, state.defaultNoteLen);
-        }
-      }
-      return true;
-    }
-    if (ch === "j" || ch === "J") {
-      const pitch = rows[state.cursorRow];
-      if (pitch !== undefined) {
-        state.synth.triggerPreview(state.activeChannel, pitch, state.defaultNoteLen);
-        const label =
-          state.activeChannel === 3 ? DRUM_LANES[pitch]?.name ?? "Drum" : midiToName(pitch);
-        setStatus(state, state.messages.status.auditionPitch(label), "info");
-      }
-      return true;
-    }
-    if (ch === "1" || ch === "2" || ch === "3" || ch === "4") {
-      selectChannel(state, (parseInt(ch, 10) - 1) as ChannelId);
-      return true;
-    }
-    if (ch === "m" || ch === "M" || ch === "s" || ch === "S") {
-      toggleChannelMix(state, state.activeChannel, ch.toLowerCase() === "m" ? "muted" : "solo");
-      return true;
-    }
-    if (ch === "," || ch === "<" || ch === "." || ch === ">") {
-      const delta = ch === "," || ch === "<" ? -1 : 1;
-      const pitch = rows[state.cursorRow];
-      const note = pitch === undefined || state.activeChannel === 3 ? undefined
-        : findNoteAt(pattern.notes[state.activeChannel], state.cursorStep, pitch);
-      if (note) {
-        const before = cloneSong(state.song);
-        const length = note.length;
-        adjustNoteLength(pattern, state.activeChannel, note.step, note.pitch, delta);
-        // Record Undo only for a real change, so a key at the length limit keeps Redo intact.
-        if (note.length !== length) state.undo.push(before);
-        state.defaultNoteLen = Math.min(note.length, STEPS_PER_PATTERN);
-        setStatus(state, state.messages.status.noteLength(note.length), "info");
-        return true;
-      }
-      state.defaultNoteLen = clamp(state.defaultNoteLen + delta, 1, 16);
-      setStatus(state, state.messages.status.defaultNoteLength(state.defaultNoteLen), "info");
-      return true;
-    }
-    if (ch === "w" || ch === "W") {
-      cycleChannelStyle(state);
-      return true;
-    }
-    if (ch === "d" || ch === "D") {
-      cycleChannelDuty(state);
-      return true;
-    }
-    if (ch === "-" || ch === "_" || ch === "+" || ch === "=") {
-      changeTempo(state, ch === "-" || ch === "_" ? -1 : 1);
-      return true;
-    }
-    if (ch === "a") {
-      appendOrderPattern(state);
-      return true;
-    }
-    if (ch === "A") {
-      removeOrderSlot(state, state.song.order.length - 1);
-      return true;
-    }
-    if (ch === "c") {
-      const nextIdx = (state.activePattern + 1) % state.song.patterns.length;
-      const src = getActivePattern(state);
-      const copyScore = (dst: typeof src) => {
-        dst.notes = structuredClone(src.notes);
-        if (src.triplets) dst.triplets = structuredClone(src.triplets);
-        else delete dst.triplets;
-      };
-      if (!canEditTripletSong(state, draft => copyScore(draft.patterns[nextIdx]))) return true;
-      state.undo.push(state.song);
-      const dst = state.song.patterns[nextIdx];
-      copyScore(dst);
-      state.synth.setSong(state.song);
-      dst.name = `${src.name} var`;
-      state.activePattern = nextIdx;
-      state.patternPageAnchor = null;
-      state.synth.setActivePattern(nextIdx);
-      setStatus(state, state.messages.status.patternCloned(src.id, dst.id), "ok");
-      return true;
-    }
-    if (ch === "C") {
-      state.undo.push(state.song);
-      pattern.notes[state.activeChannel] = [];
-      if (state.activeChannel !== 3) setTriplets(pattern, state.activeChannel, []);
-      state.synth.setSong(state.song);
-      setStatus(state, state.messages.status.channelCleared(state.song.channels[state.activeChannel].name, pattern.id), "info");
-      return true;
-    }
-    if (ch === "r" || ch === "R") {
-      doRiffGenerate();
-      return true;
-    }
-    if (ch === "l" || ch === "L") {
-      toggleScaleLock(state);
-      return true;
-    }
-    if (ch === "g" || ch === "G") {
-      toggleGhostNotes(state);
-      return true;
-    }
-    if (ch === "u") {
-      undoEdit();
-      return true;
-    }
-    if (ch === "U") {
-      redoEdit();
-      return true;
-    }
-    if (ch === "o" || ch === "O") {
-      openSongsDialog();
-      return true;
-    }
-    if (ch === "k" || ch === "K") {
-      state.dialog = "scale";
-      return true;
-    }
-    if (ch === "n" || ch === "N") {
-      state.renameDraft = state.song.title;
-      state.dialog = "rename";
-      return true;
-    }
-    if (ch === "e" || ch === "E") {
-      triggerExportWav();
-      return true;
-    }
-
-    return false;
+    return runCharCommand(gridCommands, ch);
   };
 
   return {
