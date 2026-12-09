@@ -24,6 +24,8 @@ export async function nativeAudioHelper(cacheDir = defaultHelperCacheDir()): Pro
   if (!source) return null;
   const binary = path.join(cacheDir, `chip1-audio-${createHash("sha256").update(source).digest("hex").slice(0, 16)}`);
   if ((await fs.stat(binary).catch(() => null))?.isFile()) return binary;
+  // Without developer tools, /usr/bin/clang only opens Apple's install prompt; `xcode-select -p` just fails.
+  if (!(await run("xcode-select", ["-p"]).catch(() => null))) return null;
   const tmp = `${binary}.${process.pid}.tmp`;
   try {
     await fs.mkdir(cacheDir, { recursive: true, mode: 0o700 });
@@ -34,14 +36,5 @@ export async function nativeAudioHelper(cacheDir = defaultHelperCacheDir()): Pro
     // A failed cleanup must not keep the editor from falling back to another player.
     await fs.rm(tmp, { force: true }).catch(() => {});
     return null;
-  }
-}
-
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const binary = await nativeAudioHelper();
-  if (binary) console.log(binary);
-  else {
-    console.error("Could not build the CoreAudio helper (macOS with clang required).");
-    process.exitCode = 1;
   }
 }

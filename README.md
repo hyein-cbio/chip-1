@@ -111,7 +111,7 @@ npm install
 npm start
 ```
 
-On macOS, CHIP-1 builds its low-latency CoreAudio helper in the background on first launch if `clang` is available. The helper is kept in `~/Library/Caches/chip-1/` under a hash of its source, so an update rebuilds it and the package folder is never written. You can also build it ahead of time with `npm run build:audio`. If CoreAudio is unavailable, CHIP-1 tries `ffplay`, then `aplay` on Linux. Without an audio backend, CHIP-1 falls back to silent playback.
+On macOS, CHIP-1 builds its low-latency CoreAudio helper in the background on first launch if the Xcode Command Line Tools are installed (it never opens Apple's install prompt). The helper is kept in `~/Library/Caches/chip-1/` under a hash of its source, so an update rebuilds it and the package folder is never written. You can also build it ahead of time with `npm run build:audio`. If CoreAudio is unavailable, CHIP-1 tries `ffplay`, then `aplay` on Linux. Without an audio backend, CHIP-1 falls back to silent playback.
 
 ### CLI Options
 

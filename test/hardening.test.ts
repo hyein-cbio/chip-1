@@ -1428,6 +1428,23 @@ describe("Editing edge cases", () => {
 
 describe("Native audio helper", () => {
   const hasClang = process.platform === "darwin" && spawnSync("clang", ["--version"]).status === 0;
+  it("does not run clang, which would open Apple's install prompt, without developer tools", { skip: process.platform !== "darwin" }, (t) => {
+    const dir = tmpDir("chip1-no-tools-");
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const bin = path.join(dir, "bin");
+    const marker = path.join(dir, "clang-ran");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "xcode-select"), "#!/bin/sh\nexit 2\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, "clang"), `#!/bin/sh\n/usr/bin/touch ${JSON.stringify(marker)}\nexit 1\n`, { mode: 0o755 });
+    const helperUrl = pathToFileURL(path.resolve(import.meta.dirname, "../src/audio/nativeHelper.ts")).href;
+    const run = spawnSync(process.execPath, ["--input-type=module", "-e",
+      `const { nativeAudioHelper } = await import(${JSON.stringify(helperUrl)});
+       process.stdout.write(String(await nativeAudioHelper(${JSON.stringify(path.join(dir, "cache"))})));`,
+    ], { encoding: "utf8", env: { ...process.env, PATH: bin } });
+    assert.equal(run.stdout, "null", run.stderr);
+    assert.equal(fs.existsSync(marker), false);
+  });
+
   it("builds once into the cache under the source hash, outside the package", { skip: !hasClang, timeout: 60_000 }, async (t) => {
     const cache = tmpDir("chip1-helper-cache-");
     t.after(() => fs.rmSync(cache, { recursive: true, force: true }));

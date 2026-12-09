@@ -15,6 +15,7 @@
   "files": [
     "dist",
     "native/chip1-audio.c",
+    "native/build.mjs",
     "README.md",
     "README.ko.md",
     "LICENSE",
@@ -29,7 +30,7 @@
     "desktop:make": "npm run build && electron-forge make",
     "typecheck": "tsc -p tsconfig.json",
     "format": "prettier --write",
-    "build:audio": "node src/audio/nativeHelper.ts",
+    "build:audio": "node native/build.mjs",
     "test": "node --test test/*.test.ts",
     "prepack": "npm run build"
   },

@@ -111,7 +111,7 @@ npm install
 npm start
 ```
 
-macOS에서 `clang`을 사용할 수 있으면 처음 실행할 때 저지연 CoreAudio 재생 도구를 백그라운드에서 빌드합니다. 이 도구는 소스 해시를 붙여 `~/Library/Caches/chip-1/`에 보관하므로, 업데이트하면 새로 빌드하고 패키지 폴더에는 아무것도 쓰지 않습니다. `npm run build:audio`로 미리 빌드할 수도 있습니다. CoreAudio를 사용할 수 없으면 `ffplay`를 시도하고, Linux에서는 그다음으로 `aplay`를 시도합니다. 사용할 오디오 재생 도구가 없으면 소리 없이 재생합니다.
+macOS에 Xcode Command Line Tools가 설치되어 있으면 처음 실행할 때 저지연 CoreAudio 재생 도구를 백그라운드에서 빌드합니다(Apple의 설치 안내 창은 띄우지 않습니다). 이 도구는 소스 해시를 붙여 `~/Library/Caches/chip-1/`에 보관하므로, 업데이트하면 새로 빌드하고 패키지 폴더에는 아무것도 쓰지 않습니다. `npm run build:audio`로 미리 빌드할 수도 있습니다. CoreAudio를 사용할 수 없으면 `ffplay`를 시도하고, Linux에서는 그다음으로 `aplay`를 시도합니다. 사용할 오디오 재생 도구가 없으면 소리 없이 재생합니다.
 
 ### CLI 옵션
 
