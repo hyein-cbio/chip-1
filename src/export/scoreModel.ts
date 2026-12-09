@@ -477,6 +477,9 @@ function buildDrumChannelMeasures(
  */
 export function buildQuantizedScore(song: Song): QuantizedScore {
   const order = song.order.length > 0 ? song.order : [0];
+  if (order.some(index => (song.patterns[index] ?? song.patterns[0])?.triplets)) {
+    throw new Error("Web Score does not yet support triplets. Export WAV or save JSON instead.");
+  }
   const { vexKey, preferFlats } = keySignatureForSong(song.rootNote, song.scale);
 
   const ch0 = buildMelodicChannelMeasures(song, 0, "treble", preferFlats, order);

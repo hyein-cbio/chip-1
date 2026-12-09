@@ -52,6 +52,7 @@ function announceNote(state: AppState, notes: readonly Note[], index: number): v
 }
 
 export function toggleRepitch(state: AppState): void {
+  state.tripletSelection = null;
   if (state.inputMode === "repitch") {
     leaveRepitch(state, true);
     return;

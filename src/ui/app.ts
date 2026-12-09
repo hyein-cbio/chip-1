@@ -50,6 +50,7 @@ import {
   RhythmOverflowError,
   stampRhythmOnEvent,
 } from "../model/rhythmPass.ts";
+import { overlapsTriplets, setTriplets, TripletError, tripletsIn } from "../model/triplets.ts";
 import { clamp, keyScaleLabel, midiToName } from "../model/theory.ts";
 import {
   BASS_STYLES,
@@ -97,6 +98,7 @@ import {
   type UnsavedAction,
 } from "./state.ts";
 import { CHIP1_THEME, COLORS, hitTest, hitTestScroll } from "./theme.ts";
+import { canEditTripletSong, currentTriplet, handleTripletKey } from "./tripletEditing.ts";
 
 export interface Chip1AppConfig {
   locale?: Locale;
@@ -282,11 +284,14 @@ function transposeActiveChannel(state: AppState, semitones: number): void {
   if (state.activeChannel === 3) return;
   const pattern = getActivePattern(state);
   const notes = pattern.notes[state.activeChannel];
-  if (notes.length === 0) return;
+  const groups = tripletsIn(pattern, state.activeChannel);
+  if (!notes.length && !groups.length) return;
   state.undo.push(state.song);
-  for (const n of notes) {
-    n.pitch = clamp(n.pitch + semitones, 24, 96);
+  for (const n of notes) n.pitch = clamp(n.pitch + semitones, 24, 96);
+  for (const group of groups) for (const slot of group.slots) {
+    if (slot.type === "note") slot.pitch = clamp(slot.pitch + semitones, 0, 127);
   }
+  state.synth.setSong(state.song);
   state.penRefMidi = clamp(state.penRefMidi + semitones, 24, 96);
   setStatus(
     state,
@@ -346,7 +351,14 @@ function writePenRelativeDegree(
   if (pitch === null) return;
 
   const len = Math.max(1, Math.min(state.defaultNoteLen, pattern.steps - step));
+  if (overlapsTriplets(pattern, state.activeChannel, step, len)) {
+    setStatus(state, state.messages.status.tripletProtected, "warn");
+    return;
+  }
   const list = pattern.notes[state.activeChannel];
+  const missingFromOrder = !state.song.order.includes(state.activePattern);
+  const orderIncomplete = missingFromOrder && state.song.order.length >= MAX_ORDER_LENGTH;
+  if (missingFromOrder && !orderIncomplete && !canEditTripletSong(state, draft => { draft.order.push(state.activePattern); })) return;
 
   state.undo.push(state.song);
 
@@ -367,8 +379,6 @@ function writePenRelativeDegree(
   });
   list.sort((a, b) => a.step - b.step);
 
-  const missingFromOrder = !state.song.order.includes(state.activePattern);
-  const orderIncomplete = missingFromOrder && state.song.order.length >= MAX_ORDER_LENGTH;
   if (missingFromOrder && !orderIncomplete) state.song.order.push(state.activePattern);
 
   state.penRefMidi = pitch;
@@ -523,8 +533,12 @@ function tieLastPenNote(state: AppState): boolean {
     return true;
   }
 
-  state.undo.push(state.song);
   const nextEnd = Math.min(pattern.steps, target.step + target.length + state.defaultNoteLen);
+  if (overlapsTriplets(pattern, state.activeChannel, target.step, nextEnd - target.step)) {
+    setStatus(state, state.messages.status.tripletProtected, "warn");
+    return true;
+  }
+  state.undo.push(state.song);
   for (let i = list.length - 1; i >= 0; i--) {
     const other = list[i];
     if (other !== target && other.step >= target.step + target.length && other.step < nextEnd) {
@@ -666,6 +680,8 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     noteDrag: null,
     swingDrag: false,
     scoreSelection: null,
+    tripletSelection: null,
+    tripletPrefix: false,
     repitch: null,
     penOctave: 5,
     penRefMidi: 72,
@@ -833,6 +849,10 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
 
   const openMmlDialog = (): void => {
     const pattern = getActivePattern(state);
+    if (tripletsIn(pattern, state.activeChannel).length) {
+      setStatus(state, state.messages.status.tripletMml, "warn");
+      return;
+    }
     state.mmlDraft = channelToMml(
       pattern.notes[state.activeChannel],
       state.activeChannel,
@@ -884,6 +904,10 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
   };
 
   const triggerExportWebScore = (): void => {
+    if (state.song.order.some(index => state.song.patterns[index]?.triplets)) {
+      setStatus(state, state.messages.status.tripletScore, "warn");
+      return;
+    }
     if (!beginExport()) return;
     setStatus(state, "Exporting VexFlow Web Score (.html)...", "info");
     void exportSongToWebScore(state.song, {
@@ -911,12 +935,14 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     state.undo.push(state.song);
     state.song.rootNote = ((state.song.rootNote + semitones) % 12 + 12) % 12;
     for (const pat of state.song.patterns) {
-      for (let chId = 0; chId < 3; chId++) {
-        for (const n of pat.notes[chId]) {
-          n.pitch = clamp(n.pitch + semitones, 24, 96);
+      for (const chId of [0, 1, 2] as const) {
+        for (const n of pat.notes[chId]) n.pitch = clamp(n.pitch + semitones, 24, 96);
+        for (const group of tripletsIn(pat, chId)) for (const slot of group.slots) {
+          if (slot.type === "note") slot.pitch = clamp(slot.pitch + semitones, 0, 127);
         }
       }
     }
+    state.synth.setSong(state.song);
     state.penRefMidi = clamp(state.penRefMidi + semitones, 24, 96);
     if (state.activeChannel !== 3) {
       syncCursorRowToPitch(state, state.penRefMidi);
@@ -943,6 +969,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     const start = rhythmEventStart(ev, restAnchor);
     const patIdx = Math.floor(start / STEPS_PER_PATTERN);
     const localStep = start % STEPS_PER_PATTERN;
+    state.tripletSelection = null;
     state.rhythmNoteIndex = idx;
     state.rhythmRestAnchor = start > ev.globalStep ? { index: idx, step: start } : null;
     state.activePattern = patIdx;
@@ -973,14 +1000,18 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       : event.kind === "note" && event.globalStep === at);
   };
 
+  const rhythmLabel = (event: GlobalEvent): string => event.kind === "note" ? midiToName(event.pitch) :
+    event.kind === "triplet" ? state.messages.status.tripletName : state.messages.status.rest;
+
   const announceRhythmSelection = (events: readonly GlobalEvent[]): void => {
     const status = state.messages.status;
     const current = events[state.rhythmNoteIndex];
-    const label = current.kind === "rest" ? status.rest : midiToName(current.pitch);
+    const label = rhythmLabel(current);
     setStatus(state, status.rhythmReady(state.rhythmNoteIndex + 1, events.length, label), "ok");
   };
 
   const selectScoreToken = (step: number, isRest: boolean): void => {
+    state.tripletSelection = null;
     if (state.inputMode === "repitch") {
       if (!isRest) selectRepitchNote(state, step);
       return;
@@ -1012,6 +1043,8 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
   };
 
   const toggleRhythmMode = (): void => {
+    state.tripletSelection = null;
+    state.tripletPrefix = false;
     const status = state.messages.status;
     if (state.activeChannel === 3) {
       setStatus(state, status.drumsHint, "info");
@@ -1046,27 +1079,29 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     announceRhythmSelection(all);
   };
 
-  const stampRhythmKey = (baseKey: string, dotted: boolean): boolean => {
+  const stampRhythmKey = (baseKey: string, dotted: boolean, makeTriplet = false): boolean => {
     const status = state.messages.status;
     const opt = DURATION_BY_KEY.get(baseKey);
     if (!opt) return false;
     const steps = dotted ? opt.dottedSteps : opt.steps;
-    state.defaultNoteLen = steps;
     const before = cloneSong(state.song);
 
     let res: ReturnType<typeof stampRhythmOnEvent>;
     try {
-      res = stampRhythmOnEvent(state.song, state.activeChannel, state.rhythmNoteIndex, steps, currentRhythmRestAnchor());
+      res = stampRhythmOnEvent(state.song, state.activeChannel, state.rhythmNoteIndex, steps, currentRhythmRestAnchor(), makeTriplet);
     } catch (err) {
-      if (!(err instanceof RhythmOverflowError)) throw err;
-      setStatus(state, status.rhythmOverflow(err.message), "warn");
+      if (!(err instanceof RhythmOverflowError || err instanceof TripletError)) throw err;
+      setStatus(state, err instanceof TripletError ? status.tripletRejected(err.message) : status.rhythmOverflow(err.message), "warn");
       return true;
     }
     if (!res) {
       setStatus(state, status.nothingToStamp, "warn");
       return true;
     }
+    state.defaultNoteLen = steps;
+    state.tripletSelection = null;
     state.undo.push(before);
+    state.synth.setSong(state.song);
 
     if (res.spannedMultiBar && state.playMode === "pattern") {
       state.playMode = "song";
@@ -1090,7 +1125,8 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       syncCursorRowToPitch(state, nextEv.pitch);
     }
 
-    const itemName = res.stampedKind === "rest" ? status.rest : midiToName(res.stampedPitch);
+    const itemName = res.stampedKind === "triplet" ? status.tripletName :
+      res.stampedKind === "rest" ? status.rest : midiToName(res.stampedPitch);
     const durLabel = status.beatLength(
       durationSymbol(res.stampedLength), opt.beatsLabel, dotted && opt.dottedSteps !== opt.steps,
     );
@@ -1100,7 +1136,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       setStatus(state, status.rhythmDone(res.totalEvents, itemName, durLabel), "ok");
     } else {
       const nextPatId = state.song.patterns[res.nextPatternIndex]?.id ?? "P1";
-      const nextTag = nextEv?.kind === "rest" ? status.rest : nextEv ? midiToName(nextEv.pitch) : "";
+      const nextTag = nextEv ? rhythmLabel(nextEv) : "";
       setStatus(
         state,
         status.rhythmStamped(
@@ -1152,6 +1188,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
 
     // Both TUI controls and editor input can change the selection before this frame.
     if (state.scoreSelection && !scoreSelectionIsCurrent()) state.scoreSelection = null;
+    currentTriplet(state);
     if (state.rhythmRestAnchor && currentRhythmRestAnchor() === undefined) state.rhythmRestAnchor = null;
     const guard = state.penCapacityAt;
     if (guard && (guard.pattern !== state.activePattern || guard.step !== state.cursorStep)) state.penCapacityAt = null;
@@ -1182,6 +1219,10 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
 
   const doRiffGenerate = (): void => {
     const pattern = getActivePattern(state);
+    if (tripletsIn(pattern, state.activeChannel).length) {
+      setStatus(state, state.messages.status.tripletProtected, "warn");
+      return;
+    }
     state.undo.push(state.song);
     const generated = generateChannelRiff(state.song, state.activeChannel, pattern.steps);
     pattern.notes[state.activeChannel] = generated;
@@ -1282,7 +1323,23 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     const status = state.messages.status;
 
     // Dialogs take keys before the app; shared commands take precedence over note entry.
+    const tripletPrefix = state.tripletPrefix;
+    state.tripletPrefix = false;
     if (handleShortcut(key)) return true;
+    if (tripletPrefix && key.name === "escape") return true;
+    if (state.inputMode === "rhythm" && state.activeChannel !== 3 && key.name === "char" && !key.alt && !key.ctrl) {
+      if (key.text === "{") {
+        state.tripletPrefix = true;
+        setStatus(state, status.tripletArmed);
+        return true;
+      }
+      if (tripletPrefix && DURATION_BY_KEY.has(key.text.toLowerCase())) {
+        if (key.shift || key.text !== key.text.toLowerCase()) setStatus(state, status.tripletArmed, "warn");
+        else stampRhythmKey(key.text, false, true);
+        return true;
+      }
+    }
+    if (handleTripletKey(state, key)) return true;
 
     // Esc when no dialog is open: quick exit hint or Esc twice to quit safely
     if (key.name === "escape" && !state.dialog) {
@@ -1369,7 +1426,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
         const all = flattenChannelEvents(state.song, state.activeChannel);
         const cur = all[state.rhythmNoteIndex];
         if (cur) {
-          const lbl = cur.kind === "rest" ? status.rest : midiToName(cur.pitch);
+          const lbl = rhythmLabel(cur);
           setStatus(state, `♫ #${state.rhythmNoteIndex + 1}/${all.length} (${lbl})`, "info");
         }
         return true;
@@ -1384,7 +1441,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
         const all = flattenChannelEvents(state.song, state.activeChannel);
         const cur = all[state.rhythmNoteIndex];
         if (cur) {
-          const lbl = cur.kind === "rest" ? status.rest : midiToName(cur.pitch);
+          const lbl = rhythmLabel(cur);
           setStatus(state, `♫ #${state.rhythmNoteIndex + 1}/${all.length} (${lbl})`, "info");
         }
         return true;
@@ -1424,6 +1481,10 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     }
 
     if (key.name === "enter") {
+      if (overlapsTriplets(pattern, state.activeChannel, state.cursorStep, 1)) {
+        setStatus(state, status.tripletProtected, "warn");
+        return true;
+      }
       const pitch = rows[state.cursorRow];
       if (pitch !== undefined) {
         state.undo.push(state.song);
@@ -1458,7 +1519,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
         const all = flattenChannelEvents(state.song, state.activeChannel);
         const cur = all[state.rhythmNoteIndex];
         if (cur) {
-          const lbl = cur.kind === "rest" ? status.rest : midiToName(cur.pitch);
+          const lbl = rhythmLabel(cur);
           setStatus(state, status.previousRhythmItem(state.rhythmNoteIndex + 1, all.length, lbl), "info");
         }
         return true;
@@ -1561,12 +1622,13 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
             restAnchor,
           );
         } catch (err) {
-          if (!(err instanceof RhythmOverflowError)) throw err;
-          setStatus(state, status.rhythmOverflow(err.message), "warn");
+          if (!(err instanceof RhythmOverflowError || err instanceof TripletError)) throw err;
+          setStatus(state, err instanceof TripletError ? status.tripletRejected(err.message) : status.rhythmOverflow(err.message), "warn");
           return true;
         }
         if (moved) {
           state.undo.push(before);
+          state.synth.setSong(state.song);
           state.activePattern = moved.patternIndex;
           state.patternPageAnchor = null;
           state.synth.setActivePattern(moved.patternIndex);
@@ -1703,6 +1765,10 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
         if (isAtPenCapacity(state)) return true;
         const step = state.cursorStep;
         const restLen = Math.max(1, Math.min(state.defaultNoteLen, pattern.steps - step));
+        if (overlapsTriplets(pattern, state.activeChannel, step, restLen)) {
+          setStatus(state, status.tripletProtected, "warn");
+          return true;
+        }
         const list = pattern.notes[state.activeChannel];
         // Clear any existing note starting inside this rest slot so rewriting with 0 cleanly creates a rest
         let cleared = false;
@@ -1900,10 +1966,17 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     }
     if (ch === "c") {
       const nextIdx = (state.activePattern + 1) % state.song.patterns.length;
-      state.undo.push(state.song);
       const src = getActivePattern(state);
+      const copyScore = (dst: typeof src) => {
+        dst.notes = structuredClone(src.notes);
+        if (src.triplets) dst.triplets = structuredClone(src.triplets);
+        else delete dst.triplets;
+      };
+      if (!canEditTripletSong(state, draft => copyScore(draft.patterns[nextIdx]))) return true;
+      state.undo.push(state.song);
       const dst = state.song.patterns[nextIdx];
-      dst.notes = structuredClone(src.notes);
+      copyScore(dst);
+      state.synth.setSong(state.song);
       dst.name = `${src.name} var`;
       state.activePattern = nextIdx;
       state.patternPageAnchor = null;
@@ -1914,6 +1987,8 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     if (ch === "C") {
       state.undo.push(state.song);
       pattern.notes[state.activeChannel] = [];
+      if (state.activeChannel !== 3) setTriplets(pattern, state.activeChannel, []);
+      state.synth.setSong(state.song);
       setStatus(state, `Cleared ${state.song.channels[state.activeChannel].name} in ${pattern.id}`, "info");
       return true;
     }
@@ -1978,7 +2053,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       snapshot: () => ({ song: state.song, documentId, historyRevision: state.undo.revision,
         savedSnapshot: state.savedSnapshot, activePattern: state.activePattern, activeChannel: state.activeChannel,
         cursorStep: state.cursorStep, cursorPitch: getChannelRows(state)[state.cursorRow] ?? null,
-        scoreSelection: scoreSelectionIsCurrent() ? state.scoreSelection : null }),
+        scoreSelection: scoreSelectionIsCurrent() ? state.scoreSelection : null, tripletSelection: currentTriplet(state) }),
       ready: () => frameRef !== null && !state.dialog && !state.noteDrag,
       approve: (review, signal) => new Promise<boolean>(resolve => {
         if (signal.aborted || !frameRef || state.dialog || state.noteDrag) return resolve(false);

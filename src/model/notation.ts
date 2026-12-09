@@ -1,6 +1,7 @@
 import { MAX_NOTE_LENGTH } from "./songSchema.ts";
 import { clamp, isPitchInScale, midiToName, SCALE_MAP } from "./theory.ts";
-import { DRUM_LANES, type ChannelId, type Note, type ScaleId } from "./types.ts";
+import { TRIPLET_KEYS, TRIPLET_SPANS } from "./triplets.ts";
+import { DRUM_LANES, type ChannelId, type Note, type ScaleId, type TripletGroup } from "./types.ts";
 
 export type PitchRelation = "auto" | "up" | "down" | "same";
 
@@ -292,6 +293,7 @@ export function resolveLetterPitch(
 }
 
 export interface ScoreToken {
+  triplet?: { group: TripletGroup; index: number };
   step: number;
   length: number;
   durationLabel: string;
@@ -310,6 +312,7 @@ export function buildScoreTokens(
   steps = 16,
   rootNote = 0,
   scale: ScaleId = "major",
+  groups: readonly TripletGroup[] = [],
 ): ScoreToken[] {
   const tokens: ScoreToken[] = [];
 
@@ -337,7 +340,20 @@ export function buildScoreTokens(
   while (s < steps) {
     const note = sorted.find((n) => n.step === s);
     const beatBoundary = s > 0 && s % 4 === 0;
-    if (note) {
+    const group = groups.find(item => item.step === s);
+    if (group) {
+      const length = group.spanSteps / 3;
+      group.slots.forEach((slot, index) => {
+        const relative = slot.type === "note" ? midiToRelativeDegree(slot.pitch, rootNote, scale) : null;
+        const key = TRIPLET_KEYS[TRIPLET_SPANS.findIndex(span => span === group.spanSteps)];
+        const pitch = relative ? formatRelativeDegree(relative.degree, relative.accidental) : "0";
+        tokens.push({ step: s + index * length, length, triplet: { group, index }, beatBoundary: index === 0 && beatBoundary,
+          durationLabel: index === 0 ? key + "{" : index === 2 ? "}" : "3",
+          pitchLabel: (slot.type === "note" && slot.tie ? "&" : "") + pitch, isRest: slot.type === "rest" });
+        if (slot.type === "note" && relative) { prevPitch = slot.pitch; prevDeg = relative.degree; }
+      });
+      s += group.spanSteps;
+    } else if (note) {
       const len = Math.min(note.length, steps - s);
       const { degree, accidental } = midiToRelativeDegree(note.pitch, rootNote, scale);
       let arrow = "";
@@ -363,7 +379,8 @@ export function buildScoreTokens(
     } else {
       const nextNote = sorted.find((n) => n.step > s);
       const nextBeat = Math.floor(s / 4) * 4 + 4;
-      const end = Math.min(steps, nextBeat, nextNote ? nextNote.step : steps);
+      const nextGroup = groups.find(item => item.step > s);
+      const end = Math.min(steps, nextBeat, nextNote?.step ?? steps, nextGroup?.step ?? steps);
       const restLen = Math.max(1, end - s);
       tokens.push({
         step: s,
@@ -490,6 +507,7 @@ export function parseMmlToNotes(
   defaultOctave = 5,
 ): Note[] {
   const input = mml.trim();
+  if (/[{}]/.test(input)) throw new Error("MML does not support triplet notation.");
   if (!input) return [];
 
   if (channelId === 3) {

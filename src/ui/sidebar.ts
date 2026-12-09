@@ -35,6 +35,7 @@ function drawSwing(frame: Frame, rect: Rect, state: AppState): void {
       const swing = SWING_STOPS[index];
       if (swing !== state.song.swing) {
         state.song.swing = swing;
+        state.synth.setSong(state.song);
         setStatus(state, m.swingChanged(Math.round(swing * 100)));
       }
     },

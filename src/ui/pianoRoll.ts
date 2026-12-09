@@ -3,6 +3,8 @@ import { foldMidiToChipRange } from "../audio/chips.ts";
 import { scaleDegreeForMidi } from "../model/notation.ts";
 import { canMoveNote, findNoteAt, toggleNoteInPattern } from "../model/project.ts";
 import { findGlobalEventIndex } from "../model/rhythmPass.ts";
+import { overlapsTriplets, tripletsIn } from "../model/triplets.ts";
+import { currentTriplet, selectTripletSlot } from "./tripletEditing.ts";
 import { isPitchInScale, isRootPitch, midiToName } from "../model/theory.ts";
 import { CHIP_ENGINE_MAP, DRUM_LANES, type ChannelId } from "../model/types.ts";
 import { drawScoreRibbon, scoreRibbonRows } from "./scoreRibbon.ts";
@@ -226,6 +228,26 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
   state.scrollRow = Math.max(0, Math.min(maxScroll, state.scrollRow));
 
   const activeNotes = pattern.notes[state.activeChannel];
+  const groups = tripletsIn(pattern, state.activeChannel);
+  const selectedTriplet = currentTriplet(state);
+  const drawTripletSlot = (group: (typeof groups)[number], index: number, y: number, ruler: boolean): void => {
+    const span = group.spanSteps * cellW;
+    // A two-column terminal cell cannot display three independent targets. Use a group marker there;
+    // its selection can still be moved between all slots by keyboard or in the score strip.
+    if (span < 3 && (ruler ? index !== 0 : true)) return;
+    const x = gridX + group.step * cellW + Math.floor(index * span / 3);
+    const columns = span < 3 ? span : Math.floor((index + 1) * span / 3) - Math.floor(index * span / 3);
+    const slot = group.slots[index];
+    const selected = selectedTriplet?.group === group && selectedTriplet.index === index;
+    const glyph = span < 3 ? "³" : ruler ? String(index + 1) : slot.type === "rest" ? "0" : slot.tie ? "&" : String(index + 1);
+    const rect = { x, y, columns, rows: 1 };
+    text(frame, x, y, glyph.padEnd(columns, ruler ? "─" : "▰"),
+      { fg: selected ? COLORS.bgDeep : ch.color, bg: selected ? COLORS.accentGold : COLORS.bgPanel }, rect);
+    state.hitRegions.push({ rect, onClick: (_x, _y, button) => {
+      if (button === "left") selectTripletSlot(state, group, index);
+    }, onScroll: handleWheel });
+  };
+  for (const group of groups) for (let i = 0; i < 3; i++) drawTripletSlot(group, i, rulerY, true);
   const drag = state.noteDrag;
   const preview = drag?.pattern === pattern && drag.channel === state.activeChannel ? drag.preview : null;
   const ghostChannels: ChannelId[] =
@@ -416,6 +438,11 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
         rect: { x: sx, y, columns: cellW, rows: 1 },
         pianoCell: { step: stepIdx, pitch },
         onClick: (_mx, _my, button) => {
+          state.tripletSelection = null;
+          if (overlapsTriplets(pattern, state.activeChannel, stepIdx, 1)) {
+            setStatus(state, state.messages.status.tripletProtected, "warn");
+            return;
+          }
           state.cursorStep = stepIdx;
           state.cursorRow = rowIdx;
           if (state.activeChannel !== 3) state.penRefMidi = pitch;
@@ -468,6 +495,9 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
         onScroll: handleWheel,
       });
     }
+    for (const group of groups) group.slots.forEach((slot, index) => {
+      if (slot.type === "note" && slot.pitch === pitch) drawTripletSlot(group, index, y, false);
+    });
   }
 
   // Drum channel helpful studio guide strip below the 8 drum rows

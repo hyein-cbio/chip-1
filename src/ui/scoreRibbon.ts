@@ -7,6 +7,8 @@ import {
   toggleDottedDuration,
 } from "../model/notation.ts";
 import { flattenChannelEvents } from "../model/rhythmPass.ts";
+import { tripletsIn } from "../model/triplets.ts";
+import { currentTriplet, selectTripletSlot } from "./tripletEditing.ts";
 import type { ChannelId } from "../model/types.ts";
 import { drawPointerButton } from "./controls.ts";
 import { toggleRepitch } from "./pitchEntry.ts";
@@ -97,7 +99,9 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
     pattern.steps,
     state.song.rootNote,
     state.song.scale,
+    tripletsIn(pattern, state.activeChannel),
   );
+  const selectedTriplet = currentTriplet(state);
 
   for (const tok of tokens) {
     if (tok.beatBoundary && x + dividerWidth < scoreLimit) {
@@ -112,7 +116,9 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
       break;
     }
 
-    const coversPen = state.cursorStep >= tok.step && state.cursorStep < tok.step + tok.length;
+    const coversPen = tok.triplet && selectedTriplet
+      ? selectedTriplet.group === tok.triplet.group && selectedTriplet.index === tok.triplet.index
+      : state.cursorStep >= tok.step && state.cursorStep < tok.step + tok.length;
     const coversPlay = isPlayingHere && pb.step >= tok.step && pb.step < tok.step + tok.length;
 
     const style = coversPlay
@@ -133,7 +139,9 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
     state.hitRegions.push({
       rect: tokenRect,
       onClick: (_x, _y, button) => {
-        if (button === "left") state.selectScoreToken?.(tok.step, tok.isRest);
+        if (button !== "left") return;
+        if (tok.triplet) selectTripletSlot(state, tok.triplet.group, tok.triplet.index);
+        else state.selectScoreToken?.(tok.step, tok.isRest);
       },
     });
     x += tokenWidth + 1;

@@ -1,11 +1,14 @@
 import { drawBox, type Frame, paint, type Rect, text } from "tui";
 import { deletePatternFromSong } from "../model/project.ts";
 import { findGlobalEventIndex } from "../model/rhythmPass.ts";
+import { patternHasEvents } from "../model/triplets.ts";
 import { createEmptyPattern, MAX_ORDER_LENGTH, MAX_PATTERNS, STEPS_PER_PATTERN } from "../model/types.ts";
 import { selectPattern, togglePlayMode } from "./actions.ts";
 import { drawPointerButton } from "./controls.ts";
 import { setStatus, type AppState } from "./state.ts";
 import { COLORS } from "./theme.ts";
+
+import { canEditTripletSong } from "./tripletEditing.ts";
 
 export function addPattern(state: AppState): void {
   const index = state.song.patterns.length;
@@ -23,7 +26,7 @@ export function addPattern(state: AppState): void {
 function requestPatternEdit(state: AppState, index: number, mode: "choose" | "reset"): void {
   const pattern = state.song.patterns[index];
   if (!pattern) return;
-  if (mode === "reset" && !pattern.notes.some((notes) => notes.length > 0)) {
+  if (mode === "reset" && !patternHasEvents(pattern)) {
     setStatus(state, state.messages.status.patternAlreadyEmpty(`P${index + 1}`), "info");
     return;
   }
@@ -33,10 +36,12 @@ function requestPatternEdit(state: AppState, index: number, mode: "choose" | "re
 
 export function resetPattern(state: AppState, index: number): void {
   const pattern = state.song.patterns[index];
-  if (!pattern?.notes.some((notes) => notes.length > 0)) return;
+  if (!pattern || !patternHasEvents(pattern)) return;
   state.undo.push(state.song);
   // Keep the slot, its name, and every reference to it in ORDER.
   pattern.notes = [[], [], [], []];
+  delete pattern.triplets;
+  state.synth.setSong(state.song);
   state.rhythmRestAnchor = null;
   if (state.penCapacityAt?.pattern === index) state.penCapacityAt = null;
   if (index === state.activePattern) {
@@ -58,6 +63,7 @@ export function deletePattern(state: AppState, index: number): void {
   const playback = state.synth.getPlaybackState();
   const orderIndex = state.song.order.slice(0, playback.orderIndex).filter((pattern) => pattern !== index).length;
   const deletingSelection = state.activePattern === index;
+  if (!canEditTripletSong(state, draft => { deletePatternFromSong(draft, index); })) return;
   state.undo.push(state.song);
   if (playback.patternIndex === index) state.synth.stop(true);
   deletePatternFromSong(state.song, index);
@@ -108,11 +114,11 @@ export function duplicatePreviousPattern(state: AppState): void {
   }
   const from = `P${index}`;
   const to = `P${index + 1}`;
-  if (!src.notes.some((notes) => notes.length > 0)) {
+  if (!patternHasEvents(src)) {
     setStatus(state, status.patternAlreadyEmpty(from), "info");
     return;
   }
-  if (dst.notes.some((notes) => notes.length > 0)) {
+  if (patternHasEvents(dst)) {
     setStatus(state, status.duplicatePatternNeedsBlank(to), "warn");
     return;
   }
@@ -122,9 +128,16 @@ export function duplicatePreviousPattern(state: AppState): void {
     return;
   }
 
+  if (!canEditTripletSong(state, draft => {
+    draft.patterns[index].notes = structuredClone(src.notes);
+    if (src.triplets) draft.patterns[index].triplets = structuredClone(src.triplets);
+    if (!draft.order.includes(index) && draft.order.length < MAX_ORDER_LENGTH) draft.order.push(index);
+  })) return;
   state.undo.push(state.song);
   // Keep the destination slot/name and give it independent note objects for later edits.
   dst.notes = structuredClone(src.notes);
+  if (src.triplets) dst.triplets = structuredClone(src.triplets);
+  state.synth.setSong(state.song);
   state.rhythmRestAnchor = null;
   state.lastWrittenStep = null;
   state.lastWrittenPitch = null;
@@ -151,6 +164,7 @@ export function appendOrderPattern(state: AppState): void {
     setStatus(state, state.messages.status.orderLimit(MAX_ORDER_LENGTH), "warn");
     return;
   }
+  if (!canEditTripletSong(state, draft => { draft.order.push(state.activePattern); })) return;
   state.undo.push(state.song);
   order.push(state.activePattern);
   state.orderPageAnchor = order.length - 1;
@@ -161,6 +175,7 @@ export function removeOrderSlot(state: AppState, index: number): void {
   const order = state.song.order;
   if (order.length <= 1 || index < 0 || index >= order.length) return;
   const current = state.synth.getPlaybackState().orderIndex;
+  if (!canEditTripletSong(state, draft => { draft.order.splice(index, 1); })) return;
   state.undo.push(state.song);
   order.splice(index, 1);
   // Preserve the playing entry if an earlier slot was removed; clamp at the end.
@@ -174,7 +189,7 @@ export function jumpToOrderSlot(state: AppState, index: number): void {
   if (pattern === undefined) return;
   selectPattern(state, pattern);
   state.orderPageAnchor = null;
-  state.synth.setOrderIndex(slot);
+  state.synth.seekOrderIndex(slot);
   setStatus(state, `Jumped to order #${slot + 1} (P${pattern + 1})`, "info");
 }
 
@@ -249,7 +264,7 @@ export function drawArranger(frame: Frame, rect: Rect, state: AppState): void {
   drawPage("patterns", x, patternsY, state.song.patterns.length, state.patternPageAnchor ?? state.activePattern,
     (start) => { state.patternPageAnchor = start; }, (i, sx) => {
       const pattern = state.song.patterns[i];
-      const hasNotes = pattern.notes.some((notes) => notes.length > 0);
+      const hasNotes = patternHasEvents(pattern);
       const tag = ` P${i + 1}${hasNotes ? "•" : " "}`;
       text(frame, sx, patternsY, tag, state.activePattern === i
         ? { fg: COLORS.bgDeep, bg: COLORS.accentCyan, bold: true }

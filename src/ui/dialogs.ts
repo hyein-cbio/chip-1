@@ -1,17 +1,19 @@
 import path from "node:path";
 import { center, Dialog, type Frame, Input, inset, type Key, Listbox, matchesShortcut, paint, ScrollArea, split, text, Tree, truncate, widthOf, wrap } from "tui";
 import { isLocale } from "../i18n/index.ts";
-import { labelNote } from "../mcp/review.ts";
+import { labelNote, labelTriplet } from "../mcp/review.ts";
 import { parseMmlToNotes } from "../model/notation.ts";
 import { SONG_PRESETS } from "../model/presets.ts";
 import { loadSongFromFile } from "../model/project.ts";
 import { MAX_TITLE_LENGTH, sanitizeText, stripUnsafeText } from "../model/songSchema.ts";
+import { patternHasEvents } from "../model/triplets.ts";
 import { keyScaleLabel, NOTE_NAMES, SCALES } from "../model/theory.ts";
 import { CHIP_ENGINES, type ChipEngineId, type ScaleId } from "../model/types.ts";
 import { deletePattern, resetPattern } from "./arranger.ts";
 import { shortcutLabel } from "./shortcuts.ts";
 import { focusChannelRegister, getActivePattern, setStatus, type AppState } from "./state.ts";
 import { COLORS } from "./theme.ts";
+import { canEditTripletSong } from "./tripletEditing.ts";
 
 export function drawActiveDialog(frame: Frame, state: AppState): void {
   if (!state.dialog) return;
@@ -70,6 +72,7 @@ function drawMcpReviewDialog(frame: Frame, state: AppState): void {
       details.push(m.patternUses(selected.beforeOccurrences.join(", ") || "—", selected.afterOccurrences.join(", ") || "—"));
     }
     for (const lane of selected.lanes) {
+      for (const change of lane.triplets) details.push(`${lane.track}: ${labelTriplet(change.before)} → ${labelTriplet(change.after)}`);
       for (const change of lane.notes) details.push(`${lane.track}: ${labelNote(lane.track, change.before)} → ${labelNote(lane.track, change.after)}`);
     }
   }
@@ -103,7 +106,7 @@ function drawMcpReviewDialog(frame: Frame, state: AppState): void {
         Listbox.Root(frame, {
           id: "mcp-review-bars", value: "",
           items: bars.map(bar => ({ value: String(bar.bar),
-            label: `${review.expandedBar === bar.bar ? "▾" : "▸"} ${m.barSummary(bar.bar, bar.noteCount)}` })),
+            label: `${review.expandedBar === bar.bar ? "▾" : "▸"} ${m.barSummary(bar.bar, bar.noteCount)}${bar.tripletCount ? ` · ${state.messages.status.tripletName} ×${bar.tripletCount}` : ""}` })),
           onValueChange: (value) => { review.expandedBar = review.expandedBar === Number(value) ? null : Number(value); },
         }, lb => Listbox.Content(lb, selector));
       }
@@ -122,7 +125,7 @@ function drawPatternEditDialog(frame: Frame, state: AppState): void {
   if (!pending || !pattern) return;
   const { index, mode } = pending;
   const { patternActions, resetPattern: reset, deletePattern: deletion } = state.messages;
-  const canReset = pattern.notes.some((notes) => notes.length > 0);
+  const canReset = patternHasEvents(pattern);
   const canDelete = state.song.patterns.length > 1;
   const id = `P${index + 1}`;
   const heading = mode === "reset" ? reset.heading : mode === "delete" ? deletion.heading
@@ -436,6 +439,11 @@ function drawMmlDialog(frame: Frame, state: AppState): void {
                 state.dialog = null;
                 return;
               }
+              if (/[{}]/.test(val)) {
+                setStatus(state, state.messages.status.tripletMml, "warn");
+                state.dialog = null;
+                return;
+              }
               const pattern = getActivePattern(state);
               const defaultOct = state.activeChannel === 2 ? 3 : 5;
               const notes = parseMmlToNotes(val, state.activeChannel, pattern.steps, defaultOct);
@@ -444,6 +452,10 @@ function drawMmlDialog(frame: Frame, state: AppState): void {
               );
               for (const n of notes) {
                 n.velocity = previousVelocity.get(`${n.step}:${n.pitch}`) ?? n.velocity;
+              }
+              if (!canEditTripletSong(state, draft => { draft.patterns[state.activePattern].notes[state.activeChannel] = notes; })) {
+                state.dialog = null;
+                return;
               }
               state.undo.push(state.song);
               pattern.notes[state.activeChannel] = notes;
@@ -706,6 +718,7 @@ function drawHelpDialog(frame: Frame, state: AppState): void {
     ["f / d / s / a / q", m.durations],
     ["⇧/⌥+fdsa", m.dotted],
     ["f/d/s/a/q", m.stamp],
+    ["{ → q/a/s/d/f", state.messages.status.tripletHelp],
     ["↑/w ↓/x =/e", m.direction],
     ["⇧+↑↓ / W X", m.reviseDirection],
     ["0 / T", m.restTie],

@@ -5,6 +5,7 @@ import type { EditReview } from "../mcp/review.ts";
 import type { PitchRelation } from "../model/notation.ts";
 import { type SongFileRevision, UndoStack } from "../model/project.ts";
 import { stripUnsafeText } from "../model/songSchema.ts";
+import { tripletsIn } from "../model/triplets.ts";
 import { getVisiblePitches, SCALE_MAP } from "../model/theory.ts";
 import {
   DRUM_LANES,
@@ -13,6 +14,7 @@ import {
   type Note,
   type Pattern,
   type Song,
+  type TripletGroup,
 } from "../model/types.ts";
 import type { HitRegion, PianoCell } from "./theme.ts";
 
@@ -56,6 +58,8 @@ export interface AppState {
   noteDrag: NoteDrag | null;
   swingDrag: boolean; // Only a press on the slider can start a swing adjustment.
   scoreSelection: { pattern: Pattern; channel: ChannelId; note: Note } | null;
+  tripletSelection: { pattern: Pattern; channel: 0 | 1 | 2; group: TripletGroup; index: number } | null;
+  tripletPrefix: boolean;
   repitch: { pattern: Pattern; channel: ChannelId; notes: Note[]; index: number } | null;
 
   // Handwritten relative-interval pen & rhythm-pass state
@@ -180,17 +184,15 @@ export function focusChannelRegister(state: AppState, visibleRows?: number): voi
   }
 
   const pattern = getActivePattern(state);
-  const notes = pattern.notes[state.activeChannel];
+  const pitches = [...pattern.notes[state.activeChannel].map(note => note.pitch),
+    ...tripletsIn(pattern, state.activeChannel).flatMap(group => group.slots.flatMap(slot => slot.type === "note" ? [slot.pitch] : []))];
   let targetMidi = state.activeChannel === 2 ? 48 : state.activeChannel === 1 ? 64 : 72;
-  if (notes.length > 0) {
-    const sum = notes.reduce((a, n) => a + n.pitch, 0);
-    targetMidi = Math.round(sum / notes.length);
-  }
+  if (pitches.length) targetMidi = Math.round(pitches.reduce((sum, pitch) => sum + pitch, 0) / pitches.length);
   state.penRefMidi = targetMidi;
   state.penOctave =
     state.activeChannel === 2 ? 2 : state.activeChannel === 1 ? 4 : 5;
-  if (notes.length > 0) {
-    const minPitch = Math.min(...notes.map((n) => n.pitch));
+  if (pitches.length) {
+    const minPitch = Math.min(...pitches);
     state.penOctave = Math.max(2, Math.min(6, Math.floor((minPitch - state.song.rootNote) / 12) - 1));
   }
 

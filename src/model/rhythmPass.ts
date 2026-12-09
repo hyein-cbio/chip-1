@@ -1,4 +1,6 @@
+import { setTriplets, TripletError, tripletsIn, validateTriplet, validateTripletOverlaps } from "./triplets.ts";
 import {
+  cloneSong,
   type ChannelId,
   createEmptyPattern,
   MAX_ORDER_LENGTH,
@@ -6,6 +8,8 @@ import {
   type Note,
   type Song,
   STEPS_PER_PATTERN,
+  type TripletGroup,
+  type TripletSlot,
 } from "./types.ts";
 
 export interface GlobalNote {
@@ -16,7 +20,8 @@ export interface GlobalNote {
 }
 
 export interface GlobalEvent {
-  kind: "note" | "rest";
+  kind: "note" | "rest" | "triplet";
+  group?: TripletGroup;
   globalStep: number;
   length: number;
   pitch: number; // MIDI note for "note", -1 for "rest"
@@ -57,44 +62,19 @@ export function flattenChannelNotes(song: Song, channelId: ChannelId): GlobalNot
  * into an ordered event stream so Rhythm Mode can stamp durations on BOTH notes and rests!
  */
 export function flattenChannelEvents(song: Song, channelId: ChannelId): GlobalEvent[] {
-  const notes = flattenChannelNotes(song, channelId);
-  if (notes.length === 0) return [];
-
+  const items: GlobalEvent[] = flattenChannelNotes(song, channelId).map(note => ({ ...note, kind: "note" }));
+  song.patterns.forEach((pattern, index) => {
+    for (const group of tripletsIn(pattern, channelId)) items.push({ kind: "triplet", group,
+      globalStep: index * STEPS_PER_BAR + group.step, length: group.spanSteps, pitch: -1, velocity: 0 });
+  });
+  items.sort((a, b) => a.globalStep - b.globalStep);
   const events: GlobalEvent[] = [];
-  if (notes[0].globalStep > 0) {
-    events.push({
-      kind: "rest",
-      globalStep: 0,
-      length: notes[0].globalStep,
-      pitch: -1,
-      velocity: 0,
-    });
+  let end = 0;
+  for (const item of items) {
+    if (item.globalStep > end) events.push({ kind: "rest", globalStep: end, length: item.globalStep - end, pitch: -1, velocity: 0 });
+    events.push(item);
+    end = Math.max(end, item.globalStep + item.length);
   }
-
-  for (let i = 0; i < notes.length; i++) {
-    const cur = notes[i];
-    events.push({
-      kind: "note",
-      globalStep: cur.globalStep,
-      length: cur.length,
-      pitch: cur.pitch,
-      velocity: cur.velocity,
-    });
-    if (i + 1 < notes.length) {
-      const end = cur.globalStep + cur.length;
-      const gap = notes[i + 1].globalStep - end;
-      if (gap > 0) {
-        events.push({
-          kind: "rest",
-          globalStep: end,
-          length: gap,
-          pitch: -1,
-          velocity: 0,
-        });
-      }
-    }
-  }
-
   return events;
 }
 
@@ -188,7 +168,7 @@ export function rhythmEventStart(event: GlobalEvent, restAnchor?: number): numbe
 export interface RhythmStampResult {
   appliedIndex: number;
   totalEvents: number;
-  stampedKind: "note" | "rest";
+  stampedKind: GlobalEvent["kind"];
   stampedPitch: number;
   stampedLength: number;
   nextIndex: number;
@@ -208,32 +188,40 @@ export function stampRhythmOnEvent(
   eventIndex: number,
   newLength: number,
   restAnchor?: number,
+  makeTriplet = false,
 ): RhythmStampResult | null {
   const all = flattenChannelEvents(song, channelId);
   if (all.length === 0) return null;
 
   const idx = Math.max(0, Math.min(all.length - 1, eventIndex));
-  const target = all[idx];
-  const prefixLength = rhythmEventStart(target, restAnchor) - target.globalStep;
+  let target = all[idx];
+  const start = rhythmEventStart(target, restAnchor);
+  const prefixLength = start - target.globalStep;
   const clampedLen = Math.max(1, Math.min(24, newLength));
-  const delta = prefixLength + clampedLen - target.length;
-
-  target.length = prefixLength + clampedLen;
-  for (let j = idx + 1; j < all.length; j++) {
-    all[j].globalStep = Math.max(0, all[j].globalStep + delta);
+  let delta = prefixLength + clampedLen - target.length;
+  if (makeTriplet) {
+    const picked = all.slice(idx, idx + 3);
+    const location = `Pattern ${Math.floor(start / STEPS_PER_BAR) + 1}, step ${start % STEPS_PER_BAR + 1}`;
+    if (channelId === 3) throw new TripletError(`${location}: triplets require a melodic track`);
+    if (picked.length !== 3) throw new TripletError(`${location}: expected 3 slots, got ${picked.length}`);
+    if (picked.some((item, i) => item.kind === "triplet" ||
+        (i > 0 && picked[i - 1].globalStep + picked[i - 1].length !== item.globalStep))) {
+      throw new TripletError(`${location}: select three adjacent notes or rests, without a nested triplet`);
+    }
+    const slots = picked.map((item): TripletSlot => item.kind === "rest" ? { type: "rest" } :
+      { type: "note", pitch: item.pitch, velocity: item.velocity }) as TripletGroup["slots"];
+    const group = { step: start % STEPS_PER_BAR, spanSteps: newLength, slots };
+    validateTriplet(group, STEPS_PER_BAR, location);
+    const end = picked[2].globalStep + picked[2].length;
+    delta = start + newLength - end;
+    target = { kind: "triplet", group, globalStep: start, length: newLength, pitch: -1, velocity: 0 };
+    all.splice(idx, 3, target);
+  } else {
+    target.length = prefixLength + clampedLen;
   }
+  for (let j = idx + 1; j < all.length; j++) all[j].globalStep += delta;
 
-  const onlyNotes: GlobalNote[] = all
-    .filter((e) => e.kind === "note")
-    .map((e) => ({
-      globalStep: e.globalStep,
-      pitch: e.pitch,
-      length: e.length,
-      velocity: e.velocity,
-    }));
-
-  const { highestPattern, orderIncomplete } = scatterChannelNotes(song, channelId, onlyNotes);
-
+  const { highestPattern, orderIncomplete } = scatterRhythmEvents(song, channelId, all);
   const nextIdx = Math.min(all.length - 1, idx + 1);
   const nextEv = all[nextIdx];
   const nextPatternIndex = Math.min(
@@ -273,14 +261,8 @@ export function insertRestBeforeEvent(
   const idx = Math.max(0, Math.min(all.length - 1, eventIndex));
   const pivotStep = rhythmEventStart(all[idx], restAnchor);
 
-  const notes = flattenChannelNotes(song, channelId);
-  for (const n of notes) {
-    if (n.globalStep >= pivotStep) {
-      n.globalStep += restSteps;
-    }
-  }
-
-  const { highestPattern, orderIncomplete } = scatterChannelNotes(song, channelId, notes);
+  for (const item of all) if (item.globalStep >= pivotStep) item.globalStep += restSteps;
+  const { highestPattern, orderIncomplete } = scatterRhythmEvents(song, channelId, all);
   const nextStepGlobal = pivotStep + restSteps;
   const patternIndex = Math.min(
     song.patterns.length - 1,
@@ -288,6 +270,43 @@ export function insertRestBeforeEvent(
   );
   const step = nextStepGlobal - patternIndex * STEPS_PER_BAR;
   return { patternIndex, step, spannedMultiBar: highestPattern > 0, orderIncomplete };
+}
+
+function scatterRhythmEvents(song: Song, channel: ChannelId, events: readonly GlobalEvent[]) {
+  const notes = events.filter(e => e.kind === "note");
+  const groups = events.filter(e => e.kind === "triplet");
+  if (!song.patterns.some(pattern => pattern.triplets) && !groups.length) return scatterChannelNotes(song, channel, notes);
+  // Stage all changes, including ORDER, so a moved group crossing a bar cannot leave a partial edit.
+  const draft = cloneSong(song);
+  const result = scatterChannelNotes(draft, channel, notes);
+  if (channel !== 3) {
+    for (const pattern of draft.patterns) setTriplets(pattern, channel, []);
+    for (const event of groups) {
+      const index = Math.floor(event.globalStep / STEPS_PER_BAR);
+      const group = { ...event.group!, step: event.globalStep % STEPS_PER_BAR, spanSteps: event.length };
+      validateTriplet(group, STEPS_PER_BAR, `Pattern ${index + 1}, step ${group.step + 1}`);
+      if (index >= MAX_PATTERNS) throw new RhythmOverflowError(`Triplet would move past pattern P${MAX_PATTERNS}`);
+      while (draft.patterns.length <= index) draft.patterns.push(createEmptyPattern(draft.patterns.length));
+      const pattern = draft.patterns[index];
+      setTriplets(pattern, channel, [...tripletsIn(pattern, channel), group]);
+      result.highestPattern = Math.max(result.highestPattern, index);
+    }
+    for (let index = 0; index <= result.highestPattern; index++) {
+      if (draft.order.includes(index)) continue;
+      if (draft.order.length < MAX_ORDER_LENGTH) draft.order.push(index);
+      else result.orderIncomplete = true;
+    }
+  }
+  validateTripletOverlaps(draft);
+  draft.patterns.forEach((pattern, index) => {
+    if (!song.patterns[index]) song.patterns.push(pattern);
+    else {
+      song.patterns[index].notes[channel] = pattern.notes[channel];
+      if (channel !== 3) setTriplets(song.patterns[index], channel, [...tripletsIn(pattern, channel)]);
+    }
+  });
+  song.order.splice(0, song.order.length, ...draft.order);
+  return result;
 }
 
 /** Looks up the pitch of the most recent note strictly before `(patternIndex, step)` across bars! */
@@ -300,12 +319,20 @@ export function findPrecedingGlobalPitch(
   const all = flattenChannelNotes(song, channelId);
   const curGlobal = patternIndex * STEPS_PER_BAR + step;
   let prevPitch: number | null = null;
+  let prevStart = -1;
   for (const n of all) {
-    if (n.globalStep < curGlobal) {
-      prevPitch = n.pitch;
-    } else {
-      break;
-    }
+    if (n.globalStep >= curGlobal) break;
+    prevStart = n.globalStep;
+    prevPitch = n.pitch;
+  }
+  for (let index = patternIndex; index >= 0 && (index + 1) * STEPS_PER_BAR > prevStart; index--) {
+    for (const group of tripletsIn(song.patterns[index], channelId)) group.slots.forEach((slot, i) => {
+      const start = index * STEPS_PER_BAR + group.step + i * group.spanSteps / 3;
+      if (slot.type === "note" && start < curGlobal && start > prevStart) {
+        prevStart = start;
+        prevPitch = slot.pitch;
+      }
+    });
   }
   return prevPitch;
 }

@@ -4,6 +4,7 @@ import { focusChannelRegister, getActivePattern, setStatus, type AppState } from
 
 export function changeTempo(state: AppState, direction: -1 | 1): void {
   state.song.bpm = clamp(state.song.bpm + 4 * direction, 60, 240);
+  state.synth.setSong(state.song);
   setStatus(state, state.messages.status.tempoChanged(state.song.bpm));
 }
 
@@ -18,6 +19,8 @@ export function toggleChannelMix(state: AppState, id: ChannelId, control: "muted
 
 export function selectChannel(state: AppState, id: ChannelId): void {
   state.activeChannel = id;
+  state.tripletSelection = null;
+  state.tripletPrefix = false;
   state.noteDrag = null;
   state.lastWrittenStep = null;
   state.penRelation = "auto";
@@ -29,6 +32,8 @@ export function selectChannel(state: AppState, id: ChannelId): void {
 
 export function selectPattern(state: AppState, index: number, step = 0): void {
   state.activePattern = index;
+  state.tripletSelection = null;
+  state.tripletPrefix = false;
   state.patternPageAnchor = null;
   state.rhythmRestAnchor = null;
   state.synth.setActivePattern(index);

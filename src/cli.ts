@@ -107,6 +107,7 @@ export async function runEditorCli(args: string[]): Promise<void> {
 
   // Headless one-shot VexFlow Web Score (.html) export!
   if (exportScorePath) {
+    if (initialSong.order.some(index => initialSong.patterns[index]?.triplets)) throw new Error(getMessages(locale).status.tripletScore);
     const res = await exportSongToWebScore(initialSong, {
       outputPath: exportScorePath,
       embedAudio: scoreEmbedAudio,
