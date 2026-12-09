@@ -115,7 +115,7 @@ export async function renderSongToPcmWithChip(
   const copy = cloneSong(song);
   const synth = new ChipSynth(copy, options.timelineStartBar);
   try {
-    await synth.setChipEngine(copy.chip ?? "nes");
+    await synth.setChipEngine(copy.chip);
     return await renderSynthLoopAsync(
       synth,
       options.mode ?? "song",

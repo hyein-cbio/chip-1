@@ -1,4 +1,4 @@
-import { lstatSync } from "node:fs";
+import { lstatSync, unlinkSync } from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
 import { EditorSession, type EditorMcpHooks } from "./editor.ts";
 import { endpoint, onceLine, REQUEST_LIMIT, RESPONSE_LIMIT, TIMEOUT, toolFailure, type ToolReply } from "./local.ts";
@@ -48,16 +48,19 @@ export async function listenForMcp(name: string, hooks: EditorMcpHooks): Promise
     });
   });
   server.maxConnections = MAX_CONNECTIONS;
-  await new Promise<void>((resolve, reject) => {
+  const listen = () => new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(address, () => { server.off("error", reject); resolve(); });
-  }).catch(async err => {
+  });
+  const occupied = () => fail("SESSION_IN_USE", "This MCP session name is occupied. Start the editor with another name.");
+  await listen().catch(async err => {
     if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE") throw err;
     const node = lstatSync(address, { throwIfNoEntry: false });
-    if (node?.isSocket() && node.uid === process.getuid?.() && await connectionRefused(address)) {
-      fail("SESSION_STALE", `No listener answered at the abandoned MCP socket ${address}. Confirm the previous editor is closed, then remove only that socket file and restart.`);
-    }
-    fail("SESSION_IN_USE", "This MCP session name is occupied. Start the editor with another name.");
+    if (!node?.isSocket() || node.uid !== process.getuid?.() || !await connectionRefused(address)) occupied();
+    // Only this user can add entries to the private directory, and nothing answers here:
+    // an editor that ended without closing its server left the socket behind.
+    unlinkSync(address);
+    await listen().catch(occupied);
   });
   // Node removes the socket file when its owning server closes.
   server.on("error", () => stop());

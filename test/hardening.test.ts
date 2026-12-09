@@ -1161,3 +1161,89 @@ describe("Audio backends", () => {
     }
   });
 });
+
+describe("Abnormal exits", () => {
+  const srcUrl = (file: string) => JSON.stringify(pathToFileURL(path.resolve(import.meta.dirname, "../src", file)).href);
+  // Runs the real editor session on in-memory streams, makes one edit, then ends it the way the test asks.
+  const runEditor = (saveDir: string, end: "SIGHUP" | "SIGTERM" | "crash", mcpSession?: string) => spawnSync(process.execPath, [
+    "--input-type=module", "-e", `
+      import { EventEmitter } from "node:events";
+      import { createChip1App } from ${srcUrl("ui/app.ts")};
+      import { createBlankSong } from ${srcUrl("model/presets.ts")};
+      import { runEditorSession } from ${srcUrl("ui/session.ts")};
+      const output = Object.assign(new EventEmitter(), { isTTY: true, columns: 120, rows: 30, write() {} });
+      const input = Object.assign(new EventEmitter(), { isTTY: true, resume() {}, pause() {}, write() {} });
+      const controller = createChip1App({ initialSong: createBlankSong(), headlessAudio: true, saveDir: ${JSON.stringify(saveDir)} });
+      await runEditorSession(controller, {
+        mcpSession: ${JSON.stringify(mcpSession)},
+        appOptions: { input, output },
+        started: () => {
+          input.emit("data", Buffer.from("1"));
+          setTimeout(() => {
+            if (!controller.isDirty()) process.exit(3);
+            if (${JSON.stringify(end)} === "crash") throw new Error("editor bug");
+            process.kill(process.pid, ${JSON.stringify(end)});
+          }, 50);
+        },
+      });
+    `], { encoding: "utf8", timeout: 15_000 });
+  const recovered = (dir: string) => fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => name.endsWith("-recovered.chip.json")) : [];
+
+  for (const [end, status] of [["SIGHUP", 129], ["SIGTERM", 143], ["crash", 1]] as const) {
+    it(`keeps unsaved edits when ${end === "crash" ? "an uncaught error" : end} ends the editor`, { skip: process.platform === "win32" }, (t) => {
+      const dir = tmpDir("chip1-abnormal-exit-");
+      t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+      const run = runEditor(dir, end);
+      assert.equal(run.status, status, run.stderr);
+      assert.equal(recovered(dir).length, 1, run.stderr);
+      assert.match(run.stderr, /unsaved changes were kept in .*-recovered\.chip\.json/);
+      if (end === "crash") assert.match(run.stderr, /editor bug/);
+    });
+  }
+
+  it("removes the MCP socket when a signal ends the editor", { skip: process.platform === "win32" }, async (t) => {
+    const dir = tmpDir("chip1-abnormal-mcp-");
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const name = crypto.randomUUID().slice(0, 24);
+    const run = runEditor(dir, "SIGHUP", name);
+    assert.equal(run.status, 129, run.stderr);
+    const { endpoint } = await import("../src/mcp/local.ts");
+    assert.equal(fs.existsSync(endpoint(name, false)), false);
+  });
+});
+
+describe("Durable files", () => {
+  it("flushes before replacing and keeps the permissions of the file it replaces", { skip: process.platform === "win32" }, (t) => {
+    const dir = tmpDir("chip1-durable-");
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const target = path.join(dir, "song.chip.json");
+    fs.writeFileSync(target, "original", { mode: 0o600 });
+    fs.chmodSync(target, 0o600);
+    const fsync = mock.method(fs, "fsyncSync");
+    t.after(() => mock.restoreAll());
+    writeFileAtomic(target, "new");
+    assert.ok(fsync.mock.callCount() >= 1, "the temporary file is synced before the rename");
+    assert.equal(fs.statSync(target).mode & 0o777, 0o600);
+    assert.equal(fs.readFileSync(target, "utf8"), "new");
+  });
+
+  it("does not list a song name that an interrupted save only reserved", (t) => {
+    const dir = tmpDir("chip1-reserved-");
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const saved = saveSongToFile(emptySong(), dir).filePath;
+    fs.writeFileSync(path.join(dir, "test-2.chip.json"), "");
+    assert.deepEqual(listSavedSongs(dir), [saved]);
+  });
+
+  it("leaves the song's chip unchanged when its driver cannot load", async (t) => {
+    const song = emptySong(1);
+    song.chip = "sid";
+    const synth = new ChipSynth(song);
+    t.after(() => synth.dispose());
+    mock.method(synth, "prepareChipDriver", async () => { throw new Error("no driver"); });
+    t.after(() => mock.restoreAll());
+    await assert.rejects(synth.setChipEngine("sid"), /no driver/);
+    assert.equal(song.chip, "sid");
+    assert.equal(synth.activeChipId, "dsp");
+  });
+});

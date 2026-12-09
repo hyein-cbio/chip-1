@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs";
@@ -12,7 +12,7 @@ import { createTestApp } from "tui";
 import { getChipPitchRange } from "../src/audio/chipDriver.ts";
 import { EditorSession } from "../src/mcp/editor.ts";
 import { listenForMcp } from "../src/mcp/listener.ts";
-import { callEditor } from "../src/mcp/local.ts";
+import { callEditor, endpoint } from "../src/mcp/local.ts";
 import { EditError, parseTool } from "../src/mcp/tools.ts";
 import { createBlankSong } from "../src/model/presets.ts";
 import { CHIP_ENGINES, createEmptyPattern, MAX_ORDER_LENGTH, MAX_PATTERNS } from "../src/model/types.ts";
@@ -232,6 +232,19 @@ it("cancels pending approval on socket disconnect and does not replace an existi
   await settle();
   assert.equal(controller.state.dialog, null);
   assert.equal(controller.isDirty(), false);
+});
+
+it("takes over a socket that an editor left behind when it was killed", { skip: process.platform === "win32", timeout: 10_000 }, async (t) => {
+  const name = randomUUID().slice(0, 24);
+  const address = endpoint(name, true);
+  const killed = spawnSync(process.execPath, ["-e",
+    `require("node:net").createServer().listen(${JSON.stringify(address)}, () => process.kill(process.pid, "SIGKILL"))`]);
+  assert.equal(killed.signal, "SIGKILL");
+  assert.ok(fs.lstatSync(address).isSocket(), "a killed listener leaves its socket file");
+  const controller = createChip1App({ initialSong: songWithRepeat(), headlessAudio: true });
+  const close = await listenForMcp(name, controller.mcp);
+  t.after(() => { close(); controller.dispose(); });
+  assert.ok((await callEditor(name, "get_song_context", {}, signal())).ok);
 });
 
 it("builds four Blank Canvas bars, proposes bass, and reviews and auditions a selected-note batch before one Undo", async (t) => {

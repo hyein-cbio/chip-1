@@ -177,16 +177,33 @@ export function slugifyTitle(title: string): string {
   return WINDOWS_RESERVED.test(slug) ? `${slug}-song` : slug;
 }
 
+function syncDirectory(dir: string): void {
+  // Persist the rename itself. Windows cannot open a directory, and some file systems refuse to sync one.
+  try {
+    const fd = fs.openSync(dir, "r");
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {}
+}
+
 export function writeFileAtomic(
   target: string,
   data: string | Uint8Array,
   shouldReplace?: () => boolean,
 ): boolean {
   const tmp = `${target}.${process.pid}.${crypto.randomBytes(8).toString("hex")}.tmp`;
+  // Keep the permissions of a file being replaced; a new file gets the umask default.
+  const mode = fs.statSync(target, { throwIfNoEntry: false })?.mode;
   const fd = fs.openSync(tmp, "wx");
   try {
     try {
+      if (mode !== undefined) fs.fchmodSync(fd, mode & 0o777);
       fs.writeFileSync(fd, data);
+      // Flush the bytes before the rename publishes them, so a crash cannot leave an empty file.
+      fs.fsyncSync(fd);
     } catch (err) {
       try {
         fs.closeSync(fd);
@@ -199,6 +216,7 @@ export function writeFileAtomic(
       return false;
     }
     fs.renameSync(tmp, target);
+    syncDirectory(path.dirname(target));
     return true;
   } catch (err) {
     fs.rmSync(tmp, { force: true });
@@ -339,9 +357,10 @@ export function listSavedSongs(dir = path.resolve("songs")): string[] {
   try {
     return fs.readdirSync(dir, { withFileTypes: true })
       .filter((entry) => entry.name.endsWith(SONG_EXT) && (entry.isFile() || entry.isSymbolicLink()))
-      .map((entry) => entry.name)
-      .sort()
-      .map((name) => path.join(dir, name));
+      .map((entry) => path.join(dir, entry.name))
+      // An empty file is a name reserved by a save that never finished, not a song.
+      .filter((filePath) => fs.statSync(filePath, { throwIfNoEntry: false })?.size !== 0)
+      .sort();
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw err;

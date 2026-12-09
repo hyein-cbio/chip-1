@@ -162,10 +162,12 @@ export class ChipSynth {
     return driver;
   }
 
-  /** Hot-swaps the active real WASM hardware sound chip (or built-in DSP). */
+  /**
+   * Hot-swaps the active real WASM hardware sound chip (or built-in DSP) for the chip the song names.
+   * The song is the user's document: a driver that fails to load leaves it unchanged.
+   */
   public async setChipEngine(id: ChipEngineId): Promise<ChipEngineId> {
     const reqId = ++this.chipSwitchSeq;
-    this.song.chip = id;
 
     if (id === "dsp") {
       if (this.hwDriver) {
@@ -186,7 +188,6 @@ export class ChipSynth {
       nextDriver = await this.prepareChipDriver(id);
     } catch (err) {
       if (reqId !== this.chipSwitchSeq || this.song.chip !== id) return this.activeChipId;
-      this.song.chip = this.activeChipId;
       throw err;
     }
     if (reqId !== this.chipSwitchSeq || this.song.chip !== id) {

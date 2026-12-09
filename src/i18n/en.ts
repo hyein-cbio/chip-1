@@ -27,6 +27,8 @@ Sound engine IDs: ${CHIP_ENGINES.map(({ id }) => id).join(", ")}`,
     invalidLanguage: "--lang requires either en or ko.",
     invalidMcpSession: "An MCP session name needs 1–32 letters, digits, underscores or hyphens.",
     mcpBridgeUsage: "Usage: chip-1 mcp --session <name>",
+    recovered: (filePath: string) => `CHIP-1: unsaved changes were kept in ${filePath}`,
+    recoveryFailed: (detail: string) => `CHIP-1: could not write a recovery copy: ${detail}`,
   },
   mcp: {
     title: "MCP edit review",

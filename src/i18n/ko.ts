@@ -28,6 +28,8 @@ export const ko = {
     invalidLanguage: "--lang에는 en 또는 ko를 지정하세요.",
     invalidMcpSession: "MCP 세션 이름에는 영문자, 숫자, 밑줄, 하이픈을 1~32자 쓸 수 있습니다.",
     mcpBridgeUsage: "사용법: chip-1 mcp --session <name>",
+    recovered: (filePath) => `CHIP-1: 저장하지 않은 변경 사항을 ${filePath}에 보관했습니다.`,
+    recoveryFailed: (detail) => `CHIP-1: 복구 사본을 쓰지 못했습니다: ${detail}`,
   },
   mcp: {
     title: "MCP 편집 확인",

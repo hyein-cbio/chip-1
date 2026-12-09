@@ -722,6 +722,8 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
         frameRef?.redraw();
       })
       .catch((err) => {
+        // Undo a chip the user just picked but cannot hear; a loaded song keeps the chip its author chose.
+        if (announce && state.song.chip === id) state.song.chip = synth.activeChipId;
         setStatus(
           state,
           state.messages.chipPicker.failed(chipEngineInfo(synth.activeChipId).name, err instanceof Error ? err.message : String(err)),
@@ -2043,7 +2045,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       theme: CHIP1_THEME,
     },
     initChip: async () => {
-      const id = await synth.setChipEngine(state.song.chip ?? "nes");
+      const id = await synth.setChipEngine(state.song.chip);
       frameRef?.redraw();
       return id;
     },

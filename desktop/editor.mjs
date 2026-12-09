@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
-import { runApp } from "tui";
 import { stripUnsafeText } from "../dist/model/songSchema.js";
 import { createChip1App } from "../dist/ui/app.js";
+import { runEditorSession, writeRecoveryCopy } from "../dist/ui/session.js";
 
 const port = process.parentPort;
 const output = Object.assign(new EventEmitter(), {
@@ -25,15 +25,6 @@ let ui;
 let pendingStop;
 let started = false;
 
-function recover() {
-  try {
-    const saved = controller?.saveRecovery();
-    if (saved) console.error(stripUnsafeText("CHIP-1 recovery: " + saved));
-  } catch (error) {
-    console.error(stripUnsafeText(String(error)));
-  }
-}
-
 function resize({ cols, rows }) {
   output.columns = cols;
   output.rows = rows;
@@ -51,34 +42,24 @@ async function start(message) {
       : undefined,
     onQuit: () => ui?.stop(),
   });
-  let closeMcp;
-  try {
-    await controller.initChip();
-    if (message.mcpSession !== undefined) {
-      const { listenForMcp } = await import("../dist/mcp/listener.js");
-      closeMcp = await listenForMcp(message.mcpSession, controller.mcp);
-    }
-    controller.startAudio();
-    ui = runApp({ ...controller.options, input, output });
-    if (pendingStop === "quit") controller.requestQuit();
-    if (pendingStop === "host-lost") ui.stop();
-    const code = await ui.done();
-    if (code !== 0 || pendingStop === "host-lost") recover();
-    return pendingStop === "host-lost" ? 1 : code === 130 ? 0 : code;
-  } finally {
-    try {
-      closeMcp?.();
-    } finally {
-      controller.dispose();
-    }
-  }
+  const code = await runEditorSession(controller, {
+    mcpSession: message.mcpSession,
+    appOptions: { input, output },
+    started: (app) => {
+      ui = app;
+      if (pendingStop === "quit") controller.requestQuit();
+      if (pendingStop === "host-lost") ui.stop();
+    },
+    shouldRecover: (code) => code !== 0 || pendingStop === "host-lost",
+  });
+  return pendingStop === "host-lost" ? 1 : code === 130 ? 0 : code;
 }
 
 port.on("message", ({ data }) => {
   if (data.type === "start" && !started) {
     started = true;
     start(data).then((code) => process.exit(code), (error) => {
-      recover();
+      if (controller) writeRecoveryCopy(controller);
       console.error(stripUnsafeText(String(error)));
       process.exit(1);
     });

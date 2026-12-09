@@ -1,4 +1,3 @@
-import { runApp } from "tui";
 import { exportSongToWavWithChip } from "./audio/wav.ts";
 import { exportSongToWebScore } from "./export/webScore.ts";
 import { DEFAULT_LOCALE, getMessages, isLocale } from "./i18n/index.ts";
@@ -8,6 +7,7 @@ import { loadSongFromFile, type SongFileRevision } from "./model/project.ts";
 import { stripUnsafeText } from "./model/songSchema.ts";
 import { type ChipEngineId, chipEngineInfo, isChipEngineId, type Song } from "./model/types.ts";
 import { createChip1App } from "./ui/app.ts";
+import { type EditorApp, runEditorSession } from "./ui/session.ts";
 
 export async function runEditorCli(args: string[]): Promise<void> {
   let locale = DEFAULT_LOCALE;
@@ -133,44 +133,15 @@ export async function runEditorCli(args: string[]): Promise<void> {
     return;
   }
 
-  let stopApp: (() => void) | null = null;
+  let app: EditorApp | null = null;
   const controller = createChip1App({
     locale,
     initialSong,
     initialSongFile,
     headlessAudio: headless,
-    onQuit: () => stopApp?.(),
+    onQuit: () => app?.stop(),
   });
-
-  let closeMcp: (() => void) | undefined;
-  let code: number;
-  try {
-    await controller.initChip();
-    if (mcpSession) {
-      const { listenForMcp } = await import("./mcp/listener.ts");
-      closeMcp = await listenForMcp(mcpSession, controller.mcp);
-    }
-    controller.startAudio();
-    const app = runApp(controller.options);
-    stopApp = () => app.stop();
-    code = await app.done();
-  } finally {
-    try {
-      closeMcp?.();
-    } finally {
-      controller.dispose();
-    }
-  }
-  if (code !== 0) {
-    try {
-      const recovered = controller.saveRecovery();
-      if (recovered) {
-        console.error(`CHIP-1: unsaved changes were kept in ${stripUnsafeText(recovered)}`);
-      }
-    } catch (err) {
-      console.error(stripUnsafeText(`CHIP-1: could not write a recovery copy: ${err instanceof Error ? err.message : String(err)}`));
-    }
-  }
+  const code = await runEditorSession(controller, { mcpSession, started: (started) => { app = started; } });
   if (code !== 0 && code !== 130) {
     process.exitCode = code;
   }
