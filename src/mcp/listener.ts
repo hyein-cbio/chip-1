@@ -1,4 +1,4 @@
-import { closeSync, lstatSync, openSync, rmSync, unlinkSync } from "node:fs";
+import { closeSync, lstatSync, openSync, rmSync } from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
 import { EditorSession, type EditorMcpHooks } from "./editor.ts";
 import { endpoint, onceLine, REQUEST_LIMIT, RESPONSE_LIMIT, TIMEOUT, toolFailure, type ToolReply } from "./local.ts";
@@ -84,7 +84,7 @@ export async function listenForMcp(name: string, hooks: EditorMcpHooks): Promise
     if (!takeLock(lock)) occupied();
     try {
       if (!await abandoned()) occupied();
-      unlinkSync(address);
+      rmSync(address, { force: true });
       await listen().catch(occupied);
     } finally {
       rmSync(lock, { force: true });

@@ -7,7 +7,8 @@ export type EditorApp = ReturnType<typeof runApp>;
 
 export interface EditorSessionOptions {
   mcpSession?: string;
-  appOptions?: Partial<AppOptions>;
+  /** The session owns `onSignal`: it writes the recovery copy and closes the MCP server. */
+  appOptions?: Omit<Partial<AppOptions>, "onSignal">;
   /** Called once the app runs, for hosts that forward quit requests to it. */
   started?: (app: EditorApp) => void;
   /** Whether a clean end with this exit code still keeps a recovery copy of unsaved edits. */

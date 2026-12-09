@@ -404,7 +404,7 @@ export class ChipSynth {
   }
 
   private frameAt(step: number): number {
-    return Math.round(gridFrame(step, this.song.bpm, this.song.swing ?? 0, SAMPLE_RATE));
+    return Math.round(gridFrame(step, this.song.bpm, this.song.swing, SAMPLE_RATE));
   }
 
   private triggerTriplets(): number {
@@ -448,7 +448,7 @@ export class ChipSynth {
     this.stepStartFrame = this.frameAt(this.barStep() + step);
     this.stepFrameCount = this.frameAt(this.barStep() + step + 1) - this.stepStartFrame;
     this.tripletAttacks = pattern?.triplets
-      ? scheduleTriplets(pattern, this.barStep(), this.song.bpm, this.song.swing ?? 0, SAMPLE_RATE) : [];
+      ? scheduleTriplets(pattern, this.barStep(), this.song.bpm, this.song.swing, SAMPLE_RATE) : [];
     this.tripletIndex = 0;
     if (!pattern || this.sampleInStep !== 0) return;
 
