@@ -1252,6 +1252,7 @@ describe("Abnormal exits", () => {
           setTimeout(() => {
             if (!controller.isDirty()) process.exit(3);
             if (${JSON.stringify(end)} === "crash") throw new Error("editor bug");
+            setTimeout(() => {}, 5000);
             process.kill(process.pid, ${JSON.stringify(end)});
           }, 50);
         },
