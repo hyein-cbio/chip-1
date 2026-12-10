@@ -89,30 +89,57 @@ describe("Terminal output sanitization", () => {
 });
 
 describe("CLI options", () => {
-  it("accepts --option=value, runs both exports, and refuses to overwrite a song", { skip: process.platform === "win32" }, (t) => {
+  it("accepts --option=value, runs all three exports, and refuses to overwrite a song", { skip: process.platform === "win32" }, (t) => {
     const home = testHome(t);
     const song = path.join(home, "song.chip.json");
     fs.writeFileSync(song, JSON.stringify({ version: 1, title: "Mini", patterns: [{}], channels: [] }));
     const wav = path.join(home, "mini.wav");
     const score = path.join(home, "mini.html");
-    const both = cli(home, song, `--export-wav=${wav}`, "--export-score", score, "--no-audio");
-    assert.equal(both.status, 0, both.stderr);
+    const midi = path.join(home, "mini.mid");
+    const result = cli(home, song, `--export-wav=${wav}`, "--export-score", score, "--no-audio", "--export-midi", midi);
+    assert.equal(result.status, 0, result.stderr);
     assert.ok(fs.existsSync(wav) && fs.existsSync(score));
-    assert.match(both.stdout, /Exported Web Score "Mini"[\s\S]*Exported "Mini"/);
+    assert.equal(fs.readFileSync(midi).toString("ascii", 0, 4), "MThd");
+    assert.match(result.stdout, /Exported Web Score "Mini"[\s\S]*Exported "Mini"[\s\S]*Exported MIDI "Mini"/);
 
     const before = fs.readFileSync(song);
-    for (const target of [song, path.join(home, "other.chip.json")]) {
-      const refused = cli(home, song, "--export-wav", target);
+    const alias = path.join(home, "song.mid");
+    fs.linkSync(song, alias);
+    for (const target of [song, alias, path.join(home, "other.chip.json")]) {
+      const refused = cli(home, song, "--export-midi", target);
       assert.equal(refused.status, 1);
       assert.match(refused.stderr, /Not exporting over a song file/);
     }
     assert.deepEqual(fs.readFileSync(song), before);
   });
 
+  it("rejects a shared output through a directory alias before writing either export", { skip: process.platform === "win32" }, (t) => {
+    const home = testHome(t);
+    const dir = path.join(home, "real");
+    const alias = path.join(home, "alias");
+    fs.mkdirSync(dir);
+    fs.symlinkSync(dir, alias);
+    const target = path.join(dir, "same.out");
+    const result = cli(home, "--export-score", path.join(alias, "same.out"), "--no-audio", "--export-midi", target);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /need different files/);
+    assert.equal(fs.existsSync(target), false);
+  });
+
+  it("exports MIDI on its own in the selected locale", (t) => {
+    const home = testHome(t);
+    const target = path.join(home, "내보내기.mid");
+    const result = cli(home, "--lang", "ko", "--export-midi", target);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /MIDI 내보내기 완료/);
+    assert.equal(fs.readFileSync(target).toString("ascii", 0, 4), "MThd");
+  });
+
   it("rejects unknown options, missing values, and invalid choices without starting the editor", (t) => {
     const home = testHome(t);
     for (const [args, message] of [
       [["--export-wav"], /argument missing/],
+      [["--export-midi"], /argument missing/],
       [["--frobnicate"], /Unknown option '--frobnicate'/],
       [["--headless=yes"], /does not take an argument/],
       [["--theme", "dark"], /--theme requires either paper or neon/],
@@ -120,6 +147,8 @@ describe("CLI options", () => {
       [["--preset", "nope"], /--preset requires one of: overworld,/],
       [["a.chip.json", "b.chip.json"], /Open one song file at a time/],
       [["--export-score", "same.out", "--export-wav", "same.out"], /need different files/],
+      [["--export-wav", "same.out", "--export-midi", "same.out"], /need different files/],
+      [["--export-score", "same.out", "--export-midi", "same.out"], /need different files/],
       [["--theme", "neon"], /--theme only applies with --export-score/],
       [["--no-audio", "--export-wav", "x.wav"], /--no-audio only applies with --export-score/],
       [["song.chip.json", "--preset", "neon"], /--preset only applies when no song file is opened/],

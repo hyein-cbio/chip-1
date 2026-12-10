@@ -17,6 +17,7 @@ export const ko = {
   --chip <id>            사운드 엔진 지정 (아래 ID 목록 참고)
   --export-wav <path>    곡을 칩으로 렌더링해 .wav로 저장하고 종료
   --export-score <path>  인터랙티브 VexFlow 웹 악보(.html)를 저장하고 종료
+  --export-midi <path>   편집 가능한 트랙을 Type 1 MIDI(.mid)로 저장하고 종료
   --theme <paper|neon>   웹 악보 테마 (기본값: paper)
   --no-audio             웹 악보에 WAV 오디오를 넣지 않음
   --headless             시스템 오디오 없이 화면만 사용
@@ -34,14 +35,16 @@ export const ko = {
     invalidChip: (ids) => `--chip에는 다음 중 하나를 지정하세요: ${ids.join(", ")}`,
     invalidPreset: (ids) => `--preset에는 다음 중 하나를 지정하세요: ${ids.join(", ")}`,
     exportOverSong: (target) => `곡 파일 위에는 내보내지 않습니다: ${target}`,
-    sameExportTarget: (target) => `--export-score와 --export-wav에는 서로 다른 파일을 지정하세요: ${target}`,
+    sameExportTarget: (target) => `내보내기 옵션마다 서로 다른 파일을 지정하세요: ${target}`,
     requiresOption: (option, required) => `${option} 옵션은 ${required} 옵션과 함께 쓸 때만 적용됩니다.`,
     presetWithSong: "--preset 옵션은 곡 파일을 열지 않을 때만 적용됩니다.",
-    notWithExport: (option) => `${option} 옵션은 --export-wav나 --export-score와 함께 쓸 수 없습니다.`,
+    notWithExport: (option) => `${option} 옵션은 --export-wav, --export-score, --export-midi와 함께 쓸 수 없습니다.`,
     exportedScore: (title, chip, filePath, bars, kilobytes, audio) =>
       `웹 악보 내보내기 완료: "${title}" [${chip}] -> ${filePath} (${bars}마디, ${kilobytes} KB${audio ? ", 오디오 포함" : ""})`,
     exportedWav: (title, chip, filePath, seconds, kilobytes) =>
       `내보내기 완료: "${title}" [${chip}] -> ${filePath} (${seconds.toFixed(2)}초, ${kilobytes} KB)`,
+    exportedMidi: (title, filePath, bars) =>
+      `MIDI 내보내기 완료: "${title}" -> ${filePath} (${bars}마디)`,
     recovered: (filePath) => `CHIP-1: 저장하지 않은 변경 사항을 ${filePath}에 보관했습니다.`,
     recoveryFailed: (detail) => `CHIP-1: 복구 사본을 쓰지 못했습니다: ${detail}`,
   },
@@ -171,6 +174,7 @@ export const ko = {
     orderNavigation: "곡 재생 순서에서 이전 / 다음 항목으로 이동",
     openEditRiff: "곡 열기 / MML 편집 / 리프 만들기",
     saveExportQuit: "JSON 저장 / WAV 내보내기 / 종료",
+    exportMidi: "편집 가능한 MIDI 트랙(.mid) 내보내기",
     example: "따라 하기: 17654321 → B → s A q S a s s d → Space",
     hint: "Esc 닫기 · ↑/↓ 스크롤",
   },
@@ -183,7 +187,7 @@ export const ko = {
     tripletTieInvalid: "붙임줄은 바로 앞 칸의 같은 음에만 이을 수 있습니다.",
     tripletRemoved: "셋잇단음표 묶음을 지웠습니다.",
     tripletMml: "MML은 셋잇단음표를 표현할 수 없습니다. 악보 스트립이나 피아노 롤에서 편집하세요.",
-    tripletScore: "Web Score는 아직 셋잇단음표를 지원하지 않습니다. WAV로 내보내거나 JSON으로 저장하세요.",
+    tripletScore: "Web Score는 아직 셋잇단음표를 지원하지 않습니다. WAV나 MIDI로 내보내거나 JSON으로 저장하세요.",
     tripletHelp: "박자 모드에서 세 항목 묶기 · 칸을 클릭해 편집",
     tempoChanged: (bpm) => `빠르기: ${bpm} BPM`,
     channelMute: (name, muted) => `${name} ${muted ? "음소거" : "음소거 해제"}`,
@@ -284,6 +288,9 @@ export const ko = {
     scoreExported: (file, replaced, bars, kilobytes) =>
       `웹 악보 저장 완료: ${file}${replaced ? " (이전 파일 교체)" : ""} (${bars}마디, ${kilobytes}KB)`,
     scoreFailed: (detail) => `웹 악보로 내보내지 못했습니다: ${detail}`,
+    midiExported: (file, replaced, bars) =>
+      `MIDI 저장 완료: ${file}${replaced ? " (이전 파일 교체)" : ""} (${bars}마디)`,
+    midiFailed: (detail) => `MIDI로 내보내지 못했습니다: ${detail}`,
     riffGenerated: (channel, count) => `${channel} 리프 생성 (${count}개 음) · Ctrl+Z로 되돌리기`,
     noteRemoved: (step) => `${step}번 스텝의 음표를 지웠습니다.`,
     noteErased: "음표를 지웠습니다.",

@@ -16,6 +16,7 @@ Options:
   --chip <id>            Override sound engine (see IDs below)
   --export-wav <path>    Render song through its real sound chip to .wav and exit
   --export-score <path>  Export interactive VexFlow Web Score (.html) and exit
+  --export-midi <path>   Export editable tracks as Type 1 MIDI (.mid) and exit
   --theme <paper|neon>   Default theme for --export-score (default: paper)
   --no-audio             Omit embedded chip WAV audio in --export-score
   --headless             Run without system audio output (visual-only)
@@ -33,14 +34,16 @@ Sound engine IDs: ${CHIP_ENGINES.map(({ id }) => id).join(", ")}`,
     invalidChip: (ids: readonly string[]) => `--chip requires one of: ${ids.join(", ")}.`,
     invalidPreset: (ids: readonly string[]) => `--preset requires one of: ${ids.join(", ")}.`,
     exportOverSong: (target: string) => `Not exporting over a song file: ${target}`,
-    sameExportTarget: (target: string) => `--export-score and --export-wav need different files: ${target}`,
+    sameExportTarget: (target: string) => `Export options need different files: ${target}`,
     requiresOption: (option: string, required: string) => `${option} only applies with ${required}.`,
     presetWithSong: "--preset only applies when no song file is opened.",
-    notWithExport: (option: string) => `${option} does not apply to --export-wav or --export-score.`,
+    notWithExport: (option: string) => `${option} does not apply to --export-wav, --export-score, or --export-midi.`,
     exportedScore: (title: string, chip: string, filePath: string, bars: number, kilobytes: number, audio: boolean) =>
       `Exported Web Score "${title}" [${chip}] -> ${filePath} (${bars} bars, ${kilobytes} KB${audio ? ", embedded audio" : ""})`,
     exportedWav: (title: string, chip: string, filePath: string, seconds: number, kilobytes: number) =>
       `Exported "${title}" [${chip}] -> ${filePath} (${seconds.toFixed(2)}s, ${kilobytes} KB)`,
+    exportedMidi: (title: string, filePath: string, bars: number) =>
+      `Exported MIDI "${title}" -> ${filePath} (${bars} bars)`,
     recovered: (filePath: string) => `CHIP-1: unsaved changes were kept in ${filePath}`,
     recoveryFailed: (detail: string) => `CHIP-1: could not write a recovery copy: ${detail}`,
   },
@@ -170,6 +173,7 @@ Sound engine IDs: ${CHIP_ENGINES.map(({ id }) => id).join(", ")}`,
     orderNavigation: "Jump to the previous / next song order slot",
     openEditRiff: "Open a song / edit MML / generate a riff",
     saveExportQuit: "Save JSON / export WAV / quit",
+    exportMidi: "Export editable MIDI tracks (.mid)",
     example: "Try it: 17654321 → B → s A q S a s s d → Space",
     hint: "Esc Close · ↑/↓ Scroll",
   },
@@ -182,7 +186,7 @@ Sound engine IDs: ${CHIP_ENGINES.map(({ id }) => id).join(", ")}`,
     tripletTieInvalid: "A tie needs a preceding slot with the same pitch.",
     tripletRemoved: "Triplet removed",
     tripletMml: "MML cannot represent triplets. Edit this track in the score strip or piano roll.",
-    tripletScore: "Web Score does not yet support triplets. Export WAV or save the song as JSON instead.",
+    tripletScore: "Web Score does not yet support triplets. Export WAV or MIDI, or save the song as JSON.",
     tripletHelp: "In Rhythm mode, group three items · click a slot to edit it",
     tempoChanged: (bpm: number) => `Tempo: ${bpm} BPM`,
     channelMute: (name: string, muted: boolean) => `${name} ${muted ? "muted" : "unmuted"}`,
@@ -288,6 +292,9 @@ Sound engine IDs: ${CHIP_ENGINES.map(({ id }) => id).join(", ")}`,
     scoreExported: (file: string, replaced: boolean, bars: number, kilobytes: number) =>
       `Web Score saved: ${file}${replaced ? " (replaced previous export)" : ""} (${bars} bars, ${kilobytes}KB)`,
     scoreFailed: (detail: string) => `Score export failed: ${detail}`,
+    midiExported: (file: string, replaced: boolean, bars: number) =>
+      `MIDI saved: ${file}${replaced ? " (replaced previous export)" : ""} (${bars} bars)`,
+    midiFailed: (detail: string) => `MIDI export failed: ${detail}`,
     riffGenerated: (channel: string, count: number) => `Generated ${channel} riff (${count} notes) — Ctrl+Z to undo`,
     noteRemoved: (step: number) => `Removed note @ step ${step}`,
     noteErased: "Note erased",

@@ -79,9 +79,13 @@ Keep `tui/agent` optional and limited to UI inspection or smoke tests. The [CHIP
 
 ## Triplet notation
 
-**Implemented:** Two-pass entry, slot editing, version 2 JSON, live playback, WAV export, and MCP preview, approval, and Undo. See the [specification and test results (Korean)](./docs/chip-1-triplet-notation-and-mcp-spec.md).
+**Implemented:** Two-pass entry, slot editing, version 2 JSON, live playback, WAV and MIDI export, and MCP preview, approval, and Undo. See the [specification and test results (Korean)](./docs/chip-1-triplet-notation-and-mcp-spec.md).
 
 **Remaining:** Support triplets in MML and Web Score. Both currently reject unsupported operations rather than dropping groups or rounding them to the beat grid.
+
+## DAW handoff: MIDI export
+
+**Implemented:** `F6`, `[MIDI]`, and `--export-midi <path>` export the complete playback order as Type 1 `.mid`: one tempo/meter track and four note tracks. MIDI preserves score timing (including swing and triplets), ties, pitches, and velocities, but not chip audio or mixer state. Use WAV to carry the rendered sound into a DAW.
 
 ## Long-term score model: key, meter, and tempo
 

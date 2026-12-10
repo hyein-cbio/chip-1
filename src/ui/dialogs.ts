@@ -773,6 +773,7 @@ function drawHelpDialog(frame: Frame, state: AppState): void {
     [`${shortcutLabel("orderNavigation")} / ${shortcutLabel("orderNavigation", 1)}`, m.orderNavigation],
     [compact("open", "mml", "riff"), m.openEditRiff],
     [compact("save", "wav", "quit"), m.saveExportQuit],
+    [shortcutLabel("midi"), m.exportMidi],
   ];
   const formatSection = (title: string, shortcuts: string[][], columns: number): string[] => {
     const heading = wrap(`── ${title} ──`, columns, ambiguousWidth);

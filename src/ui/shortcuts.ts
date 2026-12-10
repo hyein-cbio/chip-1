@@ -14,6 +14,7 @@ const BINDINGS = {
   rename: ["ctrl+n"],
   wav: ["ctrl+e"],
   score: ["ctrl+f"],
+  midi: ["f6"],
   patch: ["ctrl+w"],
   duty: ["ctrl+d"],
   ghosts: ["ctrl+g"],
@@ -40,6 +41,7 @@ export function createEditorShortcuts(handlers: Record<EditorCommand, (key: Key)
 
 export function shortcutLabel(command: EditorCommand, index = 0): string {
   const key = BINDINGS[command][index];
+  if (!key.startsWith("ctrl+")) return key.toUpperCase();
   const part = key.slice("ctrl+".length);
   return `Ctrl+${part === "left" ? "←" : part === "right" ? "→" : part.toUpperCase()}`;
 }

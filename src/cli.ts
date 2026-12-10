@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { exportSongToWavWithChip } from "./audio/wav.ts";
+import { exportSongToMidi } from "./export/midi.ts";
 import { exportSongToWebScore } from "./export/webScore.ts";
 import { DEFAULT_LOCALE, getMessages, isLocale } from "./i18n/index.ts";
 import { validSessionName } from "./mcp/sessionName.ts";
@@ -23,6 +24,7 @@ const OPTIONS = {
   chip: { type: "string" },
   "export-wav": { type: "string" },
   "export-score": { type: "string" },
+  "export-midi": { type: "string" },
 } as const;
 
 function fail(message: string): void {
@@ -30,9 +32,26 @@ function fail(message: string): void {
   process.exitCode = 1;
 }
 
+function resolvedTarget(file: string): string {
+  try {
+    return fs.realpathSync.native(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    // Resolve aliases through parent folders even when the export file doesn't exist yet.
+    const parent = path.dirname(file);
+    return parent === file ? path.resolve(file) : path.join(resolvedTarget(parent), path.basename(file));
+  }
+}
+
 function sameFile(a: string, b: string): boolean {
-  const [statA, statB] = [a, b].map((file) => fs.statSync(file, { throwIfNoEntry: false }));
-  return path.resolve(a) === path.resolve(b) || (!!statA && !!statB && statA.dev === statB.dev && statA.ino === statB.ino);
+  const resolvedA = resolvedTarget(a);
+  const resolvedB = resolvedTarget(b);
+  // Avoid case-only destinations on systems that commonly alias them.
+  const foldCase = process.platform === "win32" || process.platform === "darwin";
+  if (resolvedA === resolvedB || (foldCase && resolvedA.toLowerCase() === resolvedB.toLowerCase())) return true;
+  const statA = fs.statSync(resolvedA, { throwIfNoEntry: false });
+  const statB = fs.statSync(resolvedB, { throwIfNoEntry: false });
+  return !!statA && !!statB && statA.dev === statB.dev && statA.ino === statB.ino;
 }
 
 export async function runEditorCli(args: string[]): Promise<void> {
@@ -66,7 +85,9 @@ export async function runEditorCli(args: string[]): Promise<void> {
   const [filePath] = positionals;
   const exportScorePath = values["export-score"];
   const exportWavPath = values["export-wav"];
-  const exporting = exportScorePath !== undefined || exportWavPath !== undefined;
+  const exportMidiPath = values["export-midi"];
+  const targets = [exportScorePath, exportWavPath, exportMidiPath].filter((target) => target !== undefined);
+  const exporting = targets.length > 0;
   // An option that would change nothing is a mistake to report, not to ignore.
   const unused = [
     [values.theme !== undefined && exportScorePath === undefined, m.requiresOption("--theme", "--export-score")],
@@ -77,12 +98,10 @@ export async function runEditorCli(args: string[]): Promise<void> {
   ] as const;
   const problem = unused.find(([applies]) => applies);
   if (problem) return fail(problem[1]);
-  if (exportScorePath !== undefined && exportWavPath !== undefined && sameFile(exportScorePath, exportWavPath)) {
-    return fail(m.sameExportTarget(exportWavPath));
-  }
-  for (const target of [exportScorePath, exportWavPath]) {
+  for (const [index, target] of targets.entries()) {
+    if (targets.slice(0, index).some((other) => sameFile(other, target))) return fail(m.sameExportTarget(target));
     // An export must never replace the song it was made from, or any other song file.
-    if (target !== undefined && (/\.chip\.json$/i.test(target) || (filePath !== undefined && sameFile(target, filePath)))) {
+    if (/\.chip\.json$/i.test(target) || (filePath !== undefined && sameFile(target, filePath))) {
       return fail(m.exportOverSong(target));
     }
   }
@@ -99,7 +118,7 @@ export async function runEditorCli(args: string[]): Promise<void> {
   if (values.chip !== undefined && isChipEngineId(values.chip)) initialSong.chip = values.chip;
   const chipName = chipEngineInfo(initialSong.chip).name;
 
-  // Headless one-shot exports through the song's real sound chip.
+  // Headless one-shot exports of the editable score or its rendered audio.
   if (exportScorePath !== undefined) {
     if (initialSong.order.some((index) => initialSong.patterns[index]?.triplets)) return fail(messages.status.tripletScore);
     const res = await exportSongToWebScore(initialSong, {
@@ -116,6 +135,10 @@ export async function runEditorCli(args: string[]): Promise<void> {
   if (exportWavPath !== undefined) {
     const res = await exportSongToWavWithChip(initialSong, { mode: "song", outputPath: exportWavPath });
     console.log(stripUnsafeText(m.exportedWav(initialSong.title, chipName, res.filePath, res.durationSec, Math.round(res.bytes / 1024))));
+  }
+  if (exportMidiPath !== undefined) {
+    const res = exportSongToMidi(initialSong, { outputPath: exportMidiPath });
+    console.log(stripUnsafeText(m.exportedMidi(initialSong.title, res.filePath, res.bars)));
   }
   if (exporting) return;
 

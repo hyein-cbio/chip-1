@@ -14,6 +14,7 @@ import {
 import { AudioEngine, type AudioBackendCandidate } from "../audio/engine.ts";
 import { ChipSynth } from "../audio/synth.ts";
 import { exportSongToWavWithChip } from "../audio/wav.ts";
+import { exportSongToMidi } from "../export/midi.ts";
 import { exportSongToWebScore } from "../export/webScore.ts";
 import { DEFAULT_LOCALE, getMessages, type Locale } from "../i18n/index.ts";
 import type { EditorMcpHooks } from "../mcp/editor.ts";
@@ -147,6 +148,7 @@ function drawTopBar(
   state: AppState,
   onExportWav: () => void,
   onExportScore: () => void,
+  onExportMidi: () => void,
 ): void {
   paint(frame, rect, { bg: COLORS.bgHeader });
   const y = rect.y;
@@ -213,6 +215,7 @@ function drawTopBar(
     ["score", "[SCORE]", COLORS.accentCyan, onExportScore],
     ["wav", "[WAV]", COLORS.accentGreen, onExportWav],
     ["songs", "[SONGS]", COLORS.accentPink, () => state.openSongsDialog?.()],
+    ["midi", "[MIDI]", COLORS.accentGold, onExportMidi],
   ] as const;
 
   let rx = maxX;
@@ -927,6 +930,18 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
       .finally(finishExport);
   };
 
+  const triggerExportMidi = (): void => {
+    if (!beginExport()) return;
+    try {
+      const res = exportSongToMidi(state.song, { dir: config.exportDir });
+      setStatus(state, state.messages.status.midiExported(path.basename(res.filePath), res.replaced, res.bars), "ok");
+    } catch (err) {
+      setStatus(state, state.messages.status.midiFailed(err instanceof Error ? err.message : String(err)), "warn");
+    } finally {
+      finishExport();
+    }
+  };
+
   const transposeKey = (semitones: number): void => {
     const before = cloneSong(state.song);
     if (!transposePitches(state.song.patterns, [0, 1, 2], semitones)) {
@@ -1201,7 +1216,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     const sidebarWidth = frame.rect.columns >= 96 ? 30 : frame.rect.columns >= 80 ? 25 : 21;
     const [sidebarRect, pianoRect] = split(mainArea, "columns", [sidebarWidth, -1]);
 
-    drawTopBar(frame, topBar, state, triggerExportWav, triggerExportWebScore);
+    drawTopBar(frame, topBar, state, triggerExportWav, triggerExportWebScore, triggerExportMidi);
     drawSidebar(frame, sidebarRect, state);
     drawPianoRoll(frame, pianoRect, state);
     drawArranger(frame, arrangerArea, state);
@@ -1246,6 +1261,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     rename: () => openRenameDialog(),
     wav: triggerExportWav,
     score: triggerExportWebScore,
+    midi: triggerExportMidi,
     patch: () => cycleChannelStyle(state),
     duty: () => cycleChannelDuty(state),
     ghosts: () => toggleGhostNotes(state),

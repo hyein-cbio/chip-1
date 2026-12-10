@@ -89,17 +89,18 @@ To try generating accompaniment on a blank song, run `npm start -- --preset blan
 
 - **Open or rename a song:** `Ctrl+O` (or `[SONGS]`) groups built-in presets (including Blank Canvas) and saved songs from `songs/`. Use `←` / `→` to fold or open groups and `Enter` on a song to load it. `Ctrl+N` edits the song title.
 - **Unsaved changes are never dropped silently**: quitting (or opening another song) with unsaved edits asks to *Save*, *Discard* or *Cancel*. Pressing `Ctrl+C` again inside that prompt force-quits, but writes a `songs/<title>-recovered.chip.json` copy first. The editor writes the same recovery copy when a signal ends it (for example, when its terminal closes) or when it crashes.
-- **`Ctrl+S`** saves to `songs/<title>.chip.json` (Unicode titles are kept). Saving re-uses the original file if its name matches the song title and its contents haven’t changed since you opened or last saved it. If the file changed on disk or the name belongs to a different song, CHIP-1 saves to a free name like `<title>-2.chip.json` instead. A song opened from another folder is saved to `songs/` as well; the status bar shows the saved path and says the opened file was not changed. Writes are atomic. WAV / Web Score exports replace the previous export of the same title and say so in the status bar.
+- **`Ctrl+S`** saves to `songs/<title>.chip.json` (Unicode titles are kept). Saving re-uses the original file if its name matches the song title and its contents haven’t changed since you opened or last saved it. If the file changed on disk or the name belongs to a different song, CHIP-1 saves to a free name like `<title>-2.chip.json` instead. A song opened from another folder is saved to `songs/` as well; the status bar shows the saved path and says the opened file was not changed. Writes are atomic. WAV, Web Score, and MIDI exports replace the previous export of the same title and say so in the status bar.
 - **Song files are treated as untrusted input**: `.chip.json` files are validated and clamped on load (unknown chips/scales, out-of-range notes, oversized files and control / bidi characters are rejected or stripped).
 - **Up to 128 bars:** Each pattern is one four-beat bar; at 120 BPM, a three-minute song takes 90 `ORDER` slots. Pitch mode stops at the end of `P128`, and Rhythm mode refuses edits that would push notes past it. If `ORDER` is full, editing still works, but extra patterns will not be added to song playback until you free slots. Song files over the limits are rejected rather than trimmed. Older CHIP-1 versions may truncate arrangements saved with the higher limits.
-- **Triplet files and exports:** Songs with triplets save as `.chip.json` version 2; songs without them still save as version 1. WAV preserves triplet timing, rests, and ties. Web Score export rejects songs with scheduled triplets, and MML neither accepts triplet notation nor opens channels containing groups. Neither path silently drops or rounds them.
+- **Triplet files and exports:** Songs with triplets save as `.chip.json` version 2; songs without them still save as version 1. WAV and MIDI preserve triplet timing, rests, and ties. Web Score export rejects songs with scheduled triplets, and MML neither accepts triplet notation nor opens channels containing groups. Neither path silently drops or rounds them.
 - **MML editor** (`Ctrl+M`) opens the current pattern’s selected channel as text. For a melodic channel, try `o5 l8 c d e g` (octave 5, eighth notes); `r` is a rest and `&` ties lengths (for example, `c4&c16`). On CH4, enter space-separated drum steps: `k+h . h . s+h . h . k+h . h . s+h . o .` uses `+` to stack hits and `.` for a rest. `Enter` applies changes to the selected channel only; confirming unchanged text leaves the bar untouched. If the text contains characters CHIP-1 does not understand, or music past the end of the bar, the status bar lists what was left out.
 - **Hardware panning**: Game Boy and YM2612 hard-pan a channel when its pan is beyond ±0.5 (as the real chips do); NES, SID and YM2413 are mono chips, so pan applies to the hybrid drum layer only.
 
-## Exporting WAV and Web Scores
+## Exporting WAV, Web Score, and MIDI
 
 - **WAV — `Ctrl+E` or `[WAV]`:** Exports the selected pattern in Pattern mode or the full `ORDER` in Song mode. The TUI writes `exports/<title>.wav` in the current working directory.
 - **Web Score — `Ctrl+F` or `[SCORE]`:** Always exports the full `ORDER` as a standalone VexFlow HTML file at `exports/<title>.score.html`, with chip audio embedded by default. The file works offline in a browser. Use the playback controls or click a bar to start there.
+- **MIDI — `F6` or `[MIDI]`:** Exports the full `ORDER` as `exports/<title>.mid` (Standard MIDI File Type 1). Tempo and 4/4 meter accompany the four editable tracks. Swing, triplets, ties, and note velocity are preserved; CHIP-1's chip sounds and mixer settings (including mute and solo) are not. Drums use General MIDI channel 10; Laser is represented by a vibraslap (note 58). Import MIDI into a DAW to edit the notes, or use WAV to keep the original rendered sound.
 - **Web Score toolbar:** Switch between Paper and Neon, choose scale-degree or note-name labels, show or hide parts, and set the number of bars per line. Download the score as SVG or use the print button to print or save a PDF through the browser. Hiding parts changes the displayed score, not the embedded audio mix.
 
 ## Quick Start
@@ -122,18 +123,19 @@ node src/index.ts --preset neon --chip ym2151          # Try X68000 FM; --help l
 node src/index.ts songs/my-song.chip.json              # Open a saved song by path
 node src/index.ts songs/my-song.chip.json --export-wav out.wav
 node src/index.ts --export-score out.html --theme neon --no-audio
+node src/index.ts songs/my-song.chip.json --export-midi out.mid
 node src/index.ts --headless                           # Run without system audio
 node src/index.ts --lang ko                            # Start with Korean interface text
 node src/index.ts --help --lang ko                     # Show CLI help in Korean
 ```
 
-CLI exports run without opening the TUI and use the full song order. `--theme` sets the starting Web Score theme (`paper` by default); `--no-audio` omits the embedded audio and playback controls. `--export-wav` and `--export-score` can be combined, and options also accept the `--option=value` form. Unknown options, missing values, invalid IDs, and options that would not apply (for example, `--theme` without `--export-score`) stop with an error instead of being ignored. Exports never overwrite the song being exported or any `.chip.json` file.
+CLI exports run without opening the TUI and use the full song order. `--theme` sets the starting Web Score theme (`paper` by default); `--no-audio` omits the embedded audio and playback controls. `--export-wav`, `--export-score`, and `--export-midi` can be combined with distinct output paths, and options also accept the `--option=value` form. Unknown options, missing values, invalid IDs, and options that would not apply (for example, `--theme` without `--export-score`) stop with an error instead of being ignored. Exports never overwrite the song being exported or any `.chip.json` file.
 
 ### Interface Language
 
 Click `[EN]` or `[KO]` next to **CHIP-1** (or press **F5**), then choose **English** or **Korean** (shown by its native name). The interface updates immediately, but the choice is not saved. Use `--lang en|ko` to choose the starting language for a run; otherwise the app starts in English.
 
-The language affects CLI help and messages, the TUI's composition controls, shortcut guide, status bar messages, and unsaved-changes prompt. Some other panels still use English. Song files and exported Web Scores are unchanged.
+The language affects CLI help and messages, the TUI's composition controls, shortcut guide, status bar messages, and unsaved-changes prompt. Some other panels still use English. Song files, exported Web Scores, and MIDI files are unchanged.
 
 ## Desktop App (Local Build)
 
@@ -207,6 +209,6 @@ npm run build        # compiles dist/ (used by the `chip-1` bin and `npm pack`)
 
 CHIP-1 is licensed under the **GNU Affero General Public License v3.0 (`AGPL-3.0-only`)** — see [LICENSE](./LICENSE) for the full text.
 
-- **Your Music Belongs 100% to You**: Songs (`.chip.json`), MML scores, and exported `.wav` audio created with CHIP-1 are **not** subject to the AGPL. Artists, musicians, YouTubers, and indie game developers are completely free to use their creations in personal or commercial projects without attribution or royalties.
+- **Your Music Belongs 100% to You**: Songs (`.chip.json`), MML scores, and exported `.wav` audio and `.mid` tracks created with CHIP-1 are **not** subject to the AGPL. Artists, musicians, YouTubers, and indie game developers are completely free to use their creations in personal or commercial projects without attribution or royalties.
 - **Commercial / Dual Licensing**: If you wish to embed, modify, or host CHIP-1 inside a closed-source commercial application or proprietary web service (SaaS) without AGPL-3.0 source-disclosure obligations, please contact the author to arrange a commercial license.
 - **Third-Party Components**: See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for sound core credits and license locations. [ChipTune Studio](https://github.com/djgene01/ChipTuneStudio) (MIT) was a reference for which chips to support; no code, songs, or samples were copied from it.
