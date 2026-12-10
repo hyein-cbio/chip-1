@@ -83,6 +83,15 @@ Keep `tui/agent` optional and limited to UI inspection or smoke tests. The [CHIP
 
 **Remaining:** Support triplets in MML and Web Score. Both currently reject unsupported operations rather than dropping groups or rounding them to the beat grid.
 
+## Long-term score model: key, meter, and tempo
+
+Extend the score model beyond the current `rootNote`, `scale`, and `bpm` fields. This is a separate long-term goal, not a prerequisite for triplet support.
+
+- **Meter:** Represent a time signature as a numerator and denominator. Keep four steps per quarter note: a 4/4 bar has 16 steps, while a 3/4 bar has 12. Consider recording mid-song meter and key changes at the playback bars where they take effect.
+- **Tempo:** Store the beat unit alongside BPM. For example, in 6/8, dotted-quarter = 60 and eighth = 180 describe the same playback speed. Changing tempo should recompute playback timing without changing score positions or note values.
+- **Key and scale degrees:** Distinguish changing the key or scale from transposing notes or preserving their entered scale degrees. A degree `3` entered in C major is stored as MIDI E today. If the scale changes to C minor, decide separately whether an explicit degree-preserving edit should turn that note into E-flat and what metadata it would require. A metadata change alone should not silently rewrite pitches.
+- **Compatibility:** Existing songs should keep their current 4/4 and quarter-note BPM interpretation, with no timing or pitch changes when opened under a future schema.
+
 ## MCP editing
 
 The running editor owns the song, including unsaved changes and undo history. On macOS and Linux, an opt-in local stdio MCP bridge connects to the explicitly named TUI or desktop session. The song tools do not simulate key presses. See [README](./README.md#mcp-editing-macos-and-linux) for setup.
