@@ -20,12 +20,15 @@ function testHome(t: TestContext): string {
 }
 
 const configEnv = (home: string) => ({ HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, "xdg") });
-const cli = (home: string, ...args: string[]) =>
-  spawnSync(process.execPath, [entrypoint, ...args], {
+const cli = (home: string, ...args: string[]) => {
+  const result = spawnSync(process.execPath, [entrypoint, ...args], {
     env: { ...process.env, ...configEnv(home) },
     encoding: "utf8",
-    timeout: 5_000,
+    timeout: 15_000,
   });
+  assert.ifError(result.error);
+  return result;
+};
 
 describe("Terminal output sanitization", () => {
   it("strips unsafe characters and optionally preserves newlines", () => {

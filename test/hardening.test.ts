@@ -402,24 +402,28 @@ describe("Audio export", () => {
     assert.throws(() => renderSongToPcm(song, { loops: 2 }), /render limit/);
   });
 
-  it("keeps the event loop responsive while rendering with a chip", async () => {
+  it("yields to the event loop between WAV render slices", async (t) => {
     const song = createOverworldQuest();
-    song.order = Array.from({ length: 16 }, (_, i) => i % 4);
-    await renderSongToPcmWithChip(createBlankSong(), { mode: "pattern" });
-    let maxGap = 0;
-    let last = performance.now();
-    const timer = setInterval(() => {
-      const now = performance.now();
-      maxGap = Math.max(maxGap, now - last);
-      last = now;
-    }, 2);
-    try {
-      await renderSongToPcmWithChip(song);
-      await new Promise((r) => setTimeout(r, 20));
-    } finally {
-      clearInterval(timer);
-    }
-    assert.ok(maxGap < 100, `event loop blocked for ${maxGap.toFixed(0)}ms`);
+    let elapsedMs = 0;
+    let renderedBlocks = 0;
+    let blocksAtFirstYield: number | undefined;
+    t.mock.method(performance, "now", () => elapsedMs);
+    const renderBlock = ChipSynth.prototype.renderBlock;
+    t.mock.method(ChipSynth.prototype, "renderBlock", function (this: ChipSynth, ...args: Parameters<typeof renderBlock>) {
+      renderedBlocks++;
+      if (renderedBlocks === 1) {
+        setImmediate(() => {
+          blocksAtFirstYield = renderedBlocks;
+        });
+      }
+      // Two simulated blocks fill the 8 ms render slice regardless of runner load.
+      elapsedMs += 4;
+      return renderBlock.apply(this, args);
+    });
+
+    await renderSongToPcmWithChip(song, { mode: "pattern" });
+    assert.ok(renderedBlocks > 2);
+    assert.equal(blocksAtFirstYield, 2);
   });
 
   it("applies channel pan on Game Boy and channel volume on SID / YM2612", async () => {
