@@ -29,7 +29,7 @@ export function handlePianoNoteDrag(
     if (mouse.button !== "left" || !cell) return false;
     const note = findNoteAt(pattern.notes[channel], cell.step, cell.pitch);
     if (!note) return false;
-    // Occupied cells toggle only on release, so grabbing a note never erases it.
+    // Distinguish an ordinary click from a drag before acting on an occupied cell.
     state.noteDrag = { pattern, channel, note, source: cell, moved: false, preview: null };
     return true;
   }
@@ -67,6 +67,7 @@ export function handlePianoNoteDrag(
     return true;
   }
 
+  state.scoreSelection = null;
   state.undo.push(state.song);
   drag.note.step = step;
   drag.note.pitch = pitch;
@@ -398,7 +399,7 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
           state.cursorStep >= note.step &&
           state.cursorStep < note.step + note.length;
 
-        const style = note === preview
+        const style = note === preview || note === state.scoreSelection?.note
           ? { fg: COLORS.bgDeep, bg: COLORS.accentCyan, bold: true }
           : isRhythmSelectedNote
             ? { fg: COLORS.bgDeep, bg: COLORS.accentGold, bold: true }
@@ -438,6 +439,13 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
         rect: { x: sx, y, columns: cellW, rows: 1 },
         pianoCell: { step: stepIdx, pitch },
         onClick: (_mx, _my, button) => {
+          const channel = state.activeChannel;
+          const existing = findNoteAt(pattern.notes[channel], stepIdx, pitch);
+          if (button === "left" && channel !== 3 && existing) {
+            state.selectScoreToken?.(existing.step, false, existing.pitch);
+            return;
+          }
+          state.scoreSelection = null;
           state.tripletSelection = null;
           if (overlapsTriplets(pattern, state.activeChannel, stepIdx, 1)) {
             setStatus(state, state.messages.status.tripletProtected, "warn");
@@ -446,7 +454,6 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
           state.cursorStep = stepIdx;
           state.cursorRow = rowIdx;
           if (state.activeChannel !== 3) state.penRefMidi = pitch;
-          const existing = findNoteAt(pattern.notes[state.activeChannel], stepIdx, pitch);
           if (button === "right") {
             if (existing) {
               state.undo.push(state.song);

@@ -98,8 +98,9 @@ export interface AppState {
   selectLocale?: (locale: Locale) => void;
   transposeKey?: (semitones: number) => void;
   toggleRhythmMode?: () => void;
-  selectScoreToken?: (step: number, isRest: boolean) => void;
-  stampRhythmKey?: (baseKey: string, dotted: boolean) => boolean;
+  selectScoreToken?: (step: number, isRest: boolean, pitch?: number) => void;
+  applyDuration?: (baseKey: string, dotted: boolean) => boolean;
+  resizeSelectedNote?: (length: number) => boolean;
   requestQuit?: () => void;
   openSongsDialog?: () => void;
   openSong?: (song: Song, revision: SongFileRevision | null) => void;
@@ -121,6 +122,12 @@ export function isSongDirty(state: AppState): boolean {
 export function getActivePattern(state: AppState): Pattern {
   const idx = Math.max(0, Math.min(state.song.patterns.length - 1, state.activePattern));
   return state.song.patterns[idx];
+}
+
+export function currentScoreNote(state: AppState): AppState["scoreSelection"] {
+  const selected = state.scoreSelection;
+  return selected && selected.channel === state.activeChannel && selected.pattern === getActivePattern(state) &&
+    selected.note.step === state.cursorStep && selected.pattern.notes[selected.channel].includes(selected.note) ? selected : null;
 }
 
 export function getChannelRows(state: AppState): number[] {

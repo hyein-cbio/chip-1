@@ -19,6 +19,7 @@ export function toggleChannelMix(state: AppState, id: ChannelId, control: "muted
 
 export function selectChannel(state: AppState, id: ChannelId): void {
   state.activeChannel = id;
+  state.scoreSelection = null;
   state.tripletSelection = null;
   state.tripletPrefix = false;
   state.noteDrag = null;
@@ -32,6 +33,7 @@ export function selectChannel(state: AppState, id: ChannelId): void {
 
 export function selectPattern(state: AppState, index: number, step = 0): void {
   state.activePattern = index;
+  state.scoreSelection = null;
   state.tripletSelection = null;
   state.tripletPrefix = false;
   state.patternPageAnchor = null;

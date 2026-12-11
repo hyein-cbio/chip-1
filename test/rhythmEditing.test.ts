@@ -47,7 +47,7 @@ it("aligns note lengths, rests, accidentals, and octave arrows in the two-line s
   assert.equal(ctrl.state.pianoGridRows, melodicGridRows + 1); // No extra pitch row on drums.
 });
 
-it("starts rhythm editing at a clicked score note and can retarget it without leaving rhythm mode", (t) => {
+it("starts the rhythm pass at a clicked note and resumes it with Esc after a selection", (t) => {
   const song = createBlankSong();
   const ctrl = createChip1App({ initialSong: song, headlessAudio: true });
   t.after(() => ctrl.dispose());
@@ -68,6 +68,11 @@ it("starts rhythm editing at a clicked score note and can retarget it without le
   const second = findScoreNote(app, "♪", "2");
   app.click(second.x, second.y);
   assert.equal(ctrl.state.rhythmNoteIndex, 1);
+  app.type("s"); // The note is selected; resizing into the next note is rejected.
+  assert.equal(ctrl.state.statusKind, "warn");
+  assert.deepEqual(positions(), [[0, 2], [2, 2], [4, 1], [5, 2], [7, 2]]);
+  app.press("escape"); // Resume the explicit rhythm pass at the same note.
+  assert.equal(ctrl.state.inputMode, "rhythm");
   app.type("s");
   assert.deepEqual(positions(), [[0, 2], [2, 4], [6, 1], [7, 2], [9, 2]]);
   app.type("bb"); // With no new click, entering Rhythm mode starts at the beginning of P1.

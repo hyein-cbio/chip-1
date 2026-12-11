@@ -35,7 +35,7 @@ describe("Piano roll editing and pattern management", () => {
     assert.equal(rows().includes(73), false); // An accidental from P2 stays hidden here.
     const accidental = pianoCellAt(ctrl, 2, 75);
     assert.equal(app.cell(accidental.x, accidental.y).text, "█");
-    app.click(accidental.x, accidental.y);
+    app.input(mouseReport(2, accidental) + mouseReport(2, accidental, "m"));
     assert.equal(rows().includes(75), false);
     app.press("ctrl+z");
     assert.equal(rows().includes(75), true);
@@ -226,7 +226,7 @@ describe("Piano roll editing and pattern management", () => {
     assert.deepEqual(ctrl.state.song.patterns[0].notes[0], [moved]);
   });
 
-  it("preserves clicks and ignores colliding, out-of-bounds, and canceled drags", async (t) => {
+  it("selects existing notes on click and ignores colliding, out-of-bounds, and canceled drags", async (t) => {
     const song = createBlankSong();
     const original = [
       { step: 2, pitch: 72, length: 3, velocity: 0.7 },
@@ -250,6 +250,10 @@ describe("Piano roll editing and pattern management", () => {
     assert.equal(ctrl.state.undo.canUndo, false);
 
     app.click(source.x, source.y);
+    assert.deepEqual(ctrl.state.song.patterns[0].notes[0], original);
+    assert.deepEqual(ctrl.state.scoreSelection?.note, original[0]);
+    assert.equal(ctrl.state.undo.canUndo, false);
+    app.input(mouseReport(2, source) + mouseReport(2, source, "m"));
     assert.deepEqual(ctrl.state.song.patterns[0].notes[0], [original[1]]);
     app.click(free.x, free.y);
     assert.equal(findNoteAt(ctrl.state.song.patterns[0].notes[0], 4, 74)?.step, 4);

@@ -12,7 +12,7 @@ import { currentTriplet, selectTripletSlot } from "./tripletEditing.ts";
 import type { ChannelId } from "../model/types.ts";
 import { drawPointerButton } from "./controls.ts";
 import { toggleRepitch } from "./pitchEntry.ts";
-import { announcePitchRelation, getActivePattern, setStatus, type AppState } from "./state.ts";
+import { announcePitchRelation, currentScoreNote, getActivePattern, setStatus, type AppState } from "./state.ts";
 import { COLORS } from "./theme.ts";
 
 const REL_CYCLE: readonly PitchRelation[] = ["auto", "up", "down", "same"];
@@ -220,9 +220,11 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
     return;
   }
 
+  const selected = currentScoreNote(state);
+  const length = selected?.note.length ?? state.defaultNoteLen;
   for (const opt of DURATION_OPTIONS) {
-    const isBase = state.defaultNoteLen === opt.steps;
-    const isDotted = opt.dottedSteps !== opt.steps && state.defaultNoteLen === opt.dottedSteps;
+    const isBase = length === opt.steps;
+    const isDotted = opt.dottedSteps !== opt.steps && length === opt.dottedSteps;
     const sym = isDotted ? `${opt.symbol}.` : opt.symbol;
     const pill = `${opt.key}:${sym}${opt.beatsLabel}`;
     const pillWidth = width(pill);
@@ -238,18 +240,7 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
     state.hitRegions.push({
       rect: { x: px, y: paletteY, columns: pillWidth, rows: 1 },
       onClick: (_mx, _my, button) => {
-        if (button === "middle") return;
-        const dotted = button === "right";
-        if (state.inputMode === "rhythm") {
-          state.stampRhythmKey?.(opt.key, dotted);
-          return;
-        }
-        state.defaultNoteLen = dotted ? opt.dottedSteps : opt.steps;
-        setStatus(
-          state,
-          status.duration(status.steps(durationSymbol(state.defaultNoteLen), state.defaultNoteLen)),
-          "info",
-        );
+        if (button !== "middle") state.applyDuration?.(opt.key, button === "right");
       },
     });
     px += pillWidth + 1;
@@ -258,16 +249,14 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
   const dotPill = ribbon.dotted;
   const dotWidth = width(dotPill);
   if (px + dotWidth <= paletteRight) {
-    const isDotted =
-      state.defaultNoteLen === 3 ||
-      state.defaultNoteLen === 6 ||
-      state.defaultNoteLen === 12 ||
-      state.defaultNoteLen === 24;
+    const isDotted = [3, 6, 12, 24].includes(length);
     drawPointerButton(frame, px, paletteY, {
       id: "score-dotted", label: dotPill,
       style: { fg: isDotted ? COLORS.bgDeep : COLORS.accentGold, bg: isDotted ? COLORS.accentGold : COLORS.bgPanel, bold: isDotted },
       onPress: () => {
-        state.defaultNoteLen = toggleDottedDuration(state.defaultNoteLen);
+        const nextLength = toggleDottedDuration(currentScoreNote(state)?.note.length ?? state.defaultNoteLen);
+        if (state.resizeSelectedNote?.(nextLength)) return;
+        state.defaultNoteLen = nextLength;
         setStatus(
           state,
           status.dotted(durationSymbol(state.defaultNoteLen), state.defaultNoteLen),
@@ -278,7 +267,7 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
     px += dotWidth + 1;
   }
 
-  const penHint = ribbon.hints[state.inputMode];
+  const penHint = selected ? ribbon.selectedNote : ribbon.hints[state.inputMode];
   if (px + 10 < paletteRight) {
     text(
       frame,
