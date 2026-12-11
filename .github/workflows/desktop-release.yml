@@ -51,57 +51,10 @@ jobs:
 
   build:
     needs: prepare
-    name: Build ${{ matrix.target }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { runner: windows-2025,   target: windows-x64, arch: x64,   ext: exe }
-          - { runner: macos-15,      target: macos-arm64, arch: arm64, ext: dmg }
-          - { runner: macos-15-intel, target: macos-x64,  arch: x64,   ext: dmg }
-          - { runner: ubuntu-24.04,   target: linux-x64,   arch: x64,   ext: deb }
-    runs-on: ${{ matrix.runner }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ needs.prepare.outputs.commit }}
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: 24
-          # Release builds install from the lockfile without a shared cache that another workflow could seed.
-      - name: Install Linux packaging tools
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fakeroot dpkg
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - name: Make installer
-        env:
-          ARCH: ${{ matrix.arch }}
-        run: npm run desktop:make -- --arch="$ARCH"
-      - name: Collect installer
-        env:
-          TARGET: ${{ matrix.target }}
-          EXT: ${{ matrix.ext }}
-        run: |
-          installer=$(find out/make -type f -name "*.$EXT" -print)
-          if [[ ! -s "$installer" ]]; then
-            echo "::error::Expected exactly one nonempty .$EXT installer for $TARGET."
-            exit 1
-          fi
-          mkdir -p installers
-          cp "$installer" "installers/CHIP-1-$TARGET.$EXT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: installer-${{ matrix.target }}
-          path: installers/CHIP-1-${{ matrix.target }}.${{ matrix.ext }}
-          if-no-files-found: error
+    uses: ./.github/workflows/desktop-build.yml
+    with:
+      commit: ${{ needs.prepare.outputs.commit }}
+      upload_installers: true
 
   release:
     needs: [prepare, build]
