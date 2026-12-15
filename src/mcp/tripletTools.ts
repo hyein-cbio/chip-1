@@ -1,7 +1,8 @@
-import { changeTripletSlot, parseTriplet, spansOverlap, TripletError, tripletsIn, validateTriplet } from "../model/triplets.ts";
-import { getDiatonicIntervals } from "../model/notation.ts";
+import {
+  changeTripletSlot, parseTriplet, spansOverlap, TripletError, tripletPitchReference, tripletsIn, validateTriplet,
+} from "../model/triplets.ts";
 import type { TripletGroup } from "../model/types.ts";
-import { patternAt, type ScoreDraft } from "./music.ts";
+import { patternAt, resolveScorePitch, type ScoreDraft } from "./music.ts";
 import { melodicTracks } from "./scoreAddress.ts";
 import { fail, type TripletOperation } from "./tools.ts";
 
@@ -20,10 +21,13 @@ export function editTriplet(draft: ScoreDraft, op: TripletOperation, revision: n
       const { bar, beat, substep, track } = op.position;
       const channel = melodicTracks.indexOf(track) as MelodicChannel;
       const pattern = patternAt(draft.song, bar);
-      const degrees = getDiatonicIntervals(draft.song.scale);
-      const base = 12 * (op.octave + 1) + draft.song.rootNote;
-      const group = parseTriplet(op.notation, 4 * (beat - 1) + substep, degree =>
-        base + degrees[degree - 1]);
+      let previous: number | null = null;
+      const group = parseTriplet(op.notation, 4 * (beat - 1) + substep, (degree, slot) => {
+        previous = resolveScorePitch(draft.song, channel, {
+          degree, accidental: 0, relation: op.relations?.[slot] ?? "auto", octave: previous === null ? op.octave : undefined,
+        }, previous, op.pitchMode);
+        return previous;
+      });
       let groups = tripletsIn(pattern, channel);
       if (op.replace) {
         groups = groups.filter(other => other.step !== group.step);
@@ -56,9 +60,11 @@ export function editTriplet(draft: ScoreDraft, op: TripletOperation, revision: n
         if (op.set.type === "rest") changeTripletSlot(next, i, { type: "rest" });
         else {
           const prior = next.slots[i];
-          const pitch = op.set.pitchMidi ?? (prior.type === "note" ? prior.pitch : undefined);
+          const pitch = op.set.relative
+            ? resolveScorePitch(draft.song, channel, op.set.relative, tripletPitchReference(next, i) ?? null, op.pitchMode)
+            : op.set.pitchMidi ?? (prior.type === "note" ? prior.pitch : undefined);
           if (pitch === undefined)
-            fail("INVALID_TRIPLET", `Bar ${bar}, slot ${slot}: pitchMidi is required when changing a rest to a note.`);
+            fail("INVALID_TRIPLET", `Bar ${bar}, slot ${slot}: pitchMidi or relative is required when changing a rest to a note.`);
           if (op.breakTies && op.set.tie) fail("INVALID_TRIPLET", `Bar ${bar}, slot ${slot}: cannot add a tie while breaking ties.`);
           changeTripletSlot(
             next,

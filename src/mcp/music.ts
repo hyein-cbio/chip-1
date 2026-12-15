@@ -1,4 +1,6 @@
 import { foldMidiToChipRange, getChipPitchRange } from "../audio/chipDriver.ts";
+import { defaultPitchMode, relativeMidi, type PitchMode } from "../model/notation.ts";
+import type { RelativePitch } from "./tools.ts";
 import { MAX_NOTE_LENGTH, MAX_NOTES_PER_CHANNEL } from "../model/songSchema.ts";
 import { mod, NOTE_NAMES, SCALE_MAP } from "../model/theory.ts";
 import {
@@ -263,6 +265,26 @@ function overlaps(
   return false;
 }
 
+export function resolveScorePitch(
+  song: Song, channel: ChannelId, pitch: RelativePitch, previous: number | null, mode = defaultPitchMode(channel),
+): number {
+  const { degree, accidental, relation, octave } = pitch;
+  const anchor = octave === undefined ? previous : null;
+  const midi = relativeMidi(degree, accidental, anchor, octave ?? 4, relation, song.rootNote, song.scale, mode);
+  if (midi === null || midi < 0 || midi > 127) fail("INVALID_INPUT", "Relative pitch outside MIDI range.");
+  return midi;
+}
+
+export function resolveScoreNotes(
+  song: Song, channel: ChannelId, notes: (Omit<Note, "pitch"> & { pitch: number | RelativePitch })[], mode?: PitchMode,
+): Note[] {
+  let previous: number | null = null;
+  return notes.toSorted((a, b) => a.step - b.step).map(note => {
+    previous = typeof note.pitch === "number" ? note.pitch : resolveScorePitch(song, channel, note.pitch, previous, mode);
+    return { ...note, pitch: previous };
+  });
+}
+
 export function editOneNote(draft: ScoreDraft, input: EditNoteOperation): number {
   let bar: number, channel: ChannelId, index: number;
   if (input.position) {
@@ -296,7 +318,9 @@ export function editOneNote(draft: ScoreDraft, input: EditNoteOperation): number
   const notes = patternAt(draft.song, bar).notes[channel];
   const draftIndex = draft.baseNoteIndex(bar, channel, index);
   const note = notes[draftIndex];
-  const revised = draft.copyNote(note, { pitch: input.set.pitchMidi ?? note.pitch, length: input.set.lengthSteps ?? note.length });
+  const pitch = input.set.relative ? resolveScorePitch(draft.song, channel, input.set.relative, note.pitch, input.pitchMode)
+    : input.set.pitchMidi ?? note.pitch;
+  const revised = draft.copyNote(note, { pitch, length: input.set.lengthSteps ?? note.length });
   draft.write(bar, channel, notes.map((n, i) => i === draftIndex ? revised : n), input.repeat);
   return bar;
 }

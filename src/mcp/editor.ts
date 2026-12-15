@@ -15,7 +15,7 @@ import {
   type TripletGroup,
 } from "../model/types.ts";
 import { MAX_SONG_FILE_BYTES } from "../model/songSchema.ts";
-import { analyzeHarmony, type BarRange, checkRange, editOneNote, patternAt, proposeParts, ScoreDraft } from "./music.ts";
+import { analyzeHarmony, type BarRange, checkRange, editOneNote, patternAt, proposeParts, resolveScoreNotes, ScoreDraft } from "./music.ts";
 import { buildReview, type EditReview, orderEntries, previewPage } from "./review.ts";
 import { trackId, tracks } from "./scoreAddress.ts";
 import { describeTriplet, editTriplet } from "./tripletTools.ts";
@@ -267,8 +267,9 @@ export class EditorSession {
             case "replace_notes":
             case "transpose_notes": {
               const ch = trackId(op.track);
-              const notes = op.type === "replace_notes" ? op.notes : patternAt(draft.song, op.bar).notes[ch]
-                .map(n => draft.copyNote(n, { pitch: n.pitch + op.semitones }));
+              const notes = op.type === "replace_notes"
+                ? resolveScoreNotes(draft.song, ch, op.notes, op.pitchMode)
+                : patternAt(draft.song, op.bar).notes[ch].map(n => draft.copyNote(n, { pitch: n.pitch + op.semitones }));
               draft.write(op.bar, ch, notes, op.repeat);
               if (op.type === "transpose_notes" && ch !== 3) {
                 const groups = tripletsIn(patternAt(draft.song, op.bar), ch).map(group => {

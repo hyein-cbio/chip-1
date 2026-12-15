@@ -11,14 +11,24 @@ const scope = { songId: z.uuid(), revision: int(1, Number.MAX_SAFE_INTEGER) };
 const bars = { fromBar: bar, toBar: bar };
 const repeat = z.enum(["occurrence", "all_repeats"]).default("occurrence");
 const previewId = z.uuid();
-const scoreNote = z.strictObject({ step: int(0, 15), pitch: pitchMidi, length: int(1, 64), velocity: z.number().min(0).max(1) });
+const pitchMode = z.enum(["nearest", "octave"]).optional();
+const relation = z.enum(["auto", "up", "down", "same"]);
+const relative = z.strictObject({
+  degree: int(1, 7), accidental: z.literal([-1, 0, 1]).default(0), relation: relation.default("auto"), octave: int(1, 7).optional(),
+});
+export type RelativePitch = z.output<typeof relative>;
+const scoreNote = z.strictObject({
+  step: int(0, 15), pitch: z.union([pitchMidi, relative]), length: int(1, 64), velocity: z.number().min(0).max(1),
+});
 const melodicTrack = z.enum(melodicTracks);
 const editNote = z.strictObject({ type: z.literal("edit_note"),
   noteRef: z.string().regex(/^r[1-9]\d{0,15}:\d{1,3}:[012]:\d{1,3}$/).optional(),
   position: z.strictObject({ bar, beat: int(1, 4), substep: int(0, 3).default(0), track: melodicTrack }).optional(),
-  set: z.strictObject({ pitchMidi: pitchMidi.optional(), lengthSteps: int(1, 64).optional() }), repeat,
+  set: z.strictObject({ pitchMidi: pitchMidi.optional(), relative: relative.optional(), lengthSteps: int(1, 64).optional() }),
+  pitchMode, repeat,
 }).refine((v) => (v.noteRef !== undefined) !== (v.position !== undefined), "Specify exactly one noteRef or position")
-  .refine((v) => v.set.pitchMidi !== undefined || v.set.lengthSteps !== undefined, "Specify a pitch or length");
+  .refine(v => v.set.pitchMidi === undefined || !v.set.relative, "Specify only one pitch")
+  .refine(v => v.set.pitchMidi !== undefined || v.set.relative || v.set.lengthSteps !== undefined, "Specify a pitch or length");
 const tripletPosition = z.strictObject({ bar, beat: int(1, 4), substep: int(0, 3).default(0), track: melodicTrack });
 const groupRef = z.string().regex(/^t[1-9]\d{0,15}:\d{1,3}:[012]:\d{1,2}$/);
 const slotRef = z.string().regex(/^t[1-9]\d{0,15}:\d{1,3}:[012]:\d{1,2}:[123]$/);
@@ -28,7 +38,8 @@ const operation = z.discriminatedUnion("type", [
     type: z.literal("put_triplet"),
     position: tripletPosition,
     notation: z.string().trim().min(1).max(96),
-    octave: int(1, 7).default(4),
+    octave: int(1, 7).default(4), pitchMode,
+    relations: z.array(relation).length(3).optional(),
     replace: z.boolean().default(false),
     repeat,
   }),
@@ -36,20 +47,21 @@ const operation = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("remove_triplet"), groupRef, repeat }),
   z.strictObject({
     type: z.literal("edit_triplet_slot"),
-    slotRef,
+    slotRef, pitchMode,
     set: z.discriminatedUnion("type", [
       z.strictObject({ type: z.literal("rest") }),
       z.strictObject({
         type: z.literal("note"),
-        pitchMidi: pitchMidi.optional(),
+        pitchMidi: pitchMidi.optional(), relative: relative.optional(),
         velocity: z.number().min(0).max(1).optional(),
         tie: z.boolean().optional(),
-      }),
+      }).refine(v => v.pitchMidi === undefined || !v.relative, "Specify only one pitch"),
     ]),
     breakTies: z.boolean().default(false),
     repeat,
   }),
-  z.strictObject({ type: z.literal("replace_notes"), bar, track, notes: z.array(scoreNote).max(128), repeat }),
+  z.strictObject({ type: z.literal("replace_notes"), bar, track, notes: z.array(scoreNote).max(128), pitchMode, repeat })
+    .refine(v => v.track !== "drums" || (!v.pitchMode && v.notes.every(n => typeof n.pitch === "number")), "Drums require lane IDs"),
   z.strictObject({ type: z.literal("transpose_notes"), bar, track: melodicTrack, semitones: int(-24, 24), repeat }),
   z.strictObject({ type: z.literal("append_empty_bars"), count: int(1, MAX_ORDER_LENGTH) }),
   z.strictObject({ type: z.literal("repeat_bar"), bar, count: int(1, MAX_ORDER_LENGTH) }),
@@ -89,7 +101,11 @@ export const tools = {
     description:
       "Stage one atomic batch of score changes. edit_note targets a noteRef or onset (1-based bar and beat, substep 0..3) in the base " +
       "revision, changing only pitch and/or length. A reused pattern edits only the specified bar by default. append_empty_bars and " +
-      "repeat_bar append to playback ORDER. replace_notes uses 0-based steps; its drum pitches are lane IDs. put_triplet takes a " +
+      "repeat_bar append to playback ORDER. replace_notes uses 0-based steps; drums require lane IDs. Melodic notes accept MIDI or " +
+      "pitch:{degree:1..7, accidental?:-1|0|1, relation?:auto|up|down|same, octave?:1..7}. Resolve in step order from octave 4; " +
+      "explicit octave resets the reference. edit_note/edit_triplet_slot accept set.relative instead of pitchMidi, relative to the " +
+      "edited pitch. Override per operation with pitchMode: nearest (lead/harmony, up/down force direction) or octave (bass, " +
+      "stay in tonic register; up/down shift registers). put_triplet accepts optional relations[3] in slot order and takes a " +
       "position and notation like s{1 0 3} or s{1&1 3}; q/a/s/d/f specify total span, 0 is a rest, & ties adjacent equal pitches. " +
       "Exactly three slots, no bar crossings. replace:true removes only fully covered ordinary notes and replaces a group at the same " +
       "onset. resize_triplet/remove_triplet use groupRef. edit_triplet_slot uses slotRef; changing pitch preserves the tie chain unless " +

@@ -193,6 +193,9 @@ CLI를 설치했다면 `chip-1 mcp --session studio`로도 연결할 수 있습�
 
 - **마디 구성:** “빈 곡을 4마디로 만들어 줘.” `preview_edit`는 기존 패턴을 덮어쓰지 않고 재생 순서(ORDER) 끝에 빈 마디를 추가하거나 기존 마디를 반복할 수 있습니다.
 - **선택한 음표 하나 또는 여러 개 편집:** “방금 악보에서 클릭한 음을 반음 올리고 다음 음은 짧게 해 줘.” `get_song_context`는 실제 선택과 커서 위치를 읽고, `preview_edit`는 변경을 묶습니다. 마디는 재생 순서대로 셉니다. 선택한 패턴이 반복되면 어느 마디인지 지정하고, 기본적으로 다른 반복은 그대로 둡니다.
+- **상대음 입력:** MCP도 리드·화음은 `nearest`, 베이스는 `octave`가 기본입니다. TUI의 F7 설정과 별개로 각 작업에 `"pitchMode":"nearest"` 또는 `"pitchMode":"octave"`를 지정할 수 있습니다.
+  - `replace_notes`의 멜로디 음표에는 MIDI 번호 대신 `"pitch":{"degree":5,"relation":"up","accidental":0}`처럼 적을 수 있습니다. 스텝 순서대로 앞 음을 기준으로 계산합니다. 첫 음은 기본 4옥타브이며, `pitch.octave`(1–7)를 지정하면 해당 음부터 기준을 다시 잡습니다. 드럼은 레인 번호만 받습니다.
+  - `degree`는 1–7, `accidental`은 -1/0/+1(기본 0), `relation`은 auto(기본)/up/down/same입니다. `edit_note`와 `edit_triplet_slot`에서는 `set.pitchMidi` 대신 `set.relative`에 같은 객체를 넣으면 편집할 음을 기준으로 계산합니다. `put_triplet`은 첫 음부터 새로 시작하며 쉼표를 포함한 세 칸에 `"relations":["auto","up","auto"]`처럼 방향을 지정할 수 있습니다.
 - **셋잇단음표 편집:** `preview_edit`의 `put_triplet`에 위치와 `s{1 0 3}` 또는 `s{1&1 3}` 같은 표기를 전달하세요. `get_notes`에서 `groupRef`와 `slotRef`를 읽어 `resize_triplet`, `remove_triplet`, `edit_triplet_slot`을 사용합니다. 참조는 현재 곡과 리비전에서만 유효하며, 반복 패턴은 기본적으로 지정한 재생 마디만 바뀝니다.
 - **반주 추가:** “5~8마디에 긴장감 있는 성긴 베이스를 넣고, 리드는 그대로 두고 마지막에 해결해 줘.” 클라이언트가 프롬프트를 해석하면 `propose_accompaniment`는 별도 분석 호출 없이 단음 화성이나 베이스를 제안합니다. `analyze_harmony`만 호출하면 곡은 읽기만 합니다. CHIP-1에는 API 키가 필요 없습니다.
 - **변경 확인·미리 듣기·승인:** 승인창에 재생 순서의 변경 전후가 표시되며, 바뀐 마디를 펼쳐 음표별 차이를 볼 수 있습니다. 클라이언트는 `get_preview_details`로 같은 변경을 페이지별로 읽을 수 있습니다. 일반 재생을 멈추고 오디오 장치를 이용할 수 있을 때 원본과 수정안을 들어보세요. 적용할 프리뷰의 수정안 재생을 먼저 시작해야 승인을 요청할 수 있습니다. 적용한 편집은 한 번에 되돌릴 수 있으며 자동 저장하지 않습니다.

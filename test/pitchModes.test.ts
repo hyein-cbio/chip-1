@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { createTestApp } from "tui";
+import { EditorSession } from "../src/mcp/editor.ts";
+import { parseTool } from "../src/mcp/tools.ts";
 import { buildScoreTokens } from "../src/model/notation.ts";
 import { createBlankSong } from "../src/model/presets.ts";
 import { parseTriplet } from "../src/model/triplets.ts";
@@ -69,4 +71,65 @@ it("keeps the preceding bar's pitch across rests and triplets, including a desce
   const labels = (mode: "nearest" | "octave") => buildScoreTokens(notes, 2, 8, 9, "major", [group], mode, 45).map((t) => t.pitchLabel);
   assert.deepEqual(labels("nearest"), ["↗1", "0", "↗5", "↘1♯"]);
   assert.deepEqual(labels("octave"), ["↑1", "0", "5", "1♯"]);
+});
+
+it("resolves MCP degrees in step order relative to the tonic, including overrides and explicit MIDI anchors", async (t) => {
+  const song = createBlankSong();
+  song.rootNote = 9;
+  const controller = createChip1App({ initialSong: song, headlessAudio: true });
+  t.after(() => controller.dispose());
+  const session = new EditorSession(controller.mcp);
+  const run = (name: string, input: object) => session.run(parseTool(name, input), new AbortController().signal);
+  const { songId, revision } = (await run("get_song_context", {})) as { songId: string; revision: number };
+  const note = (step: number, pitch: object | number) => ({ step, pitch, length: 1, velocity: 0.8 });
+  const op = {
+    type: "replace_notes",
+    bar: 1,
+    track: "bass",
+    notes: [note(1, { degree: 5 }), note(0, { degree: 1, octave: 3 }), note(2, { degree: 1 }), note(3, 69), note(4, { degree: 5 })],
+  };
+  const preview = async (operation: object) => {
+    const { previewId } = (await run("preview_edit", { songId, revision, operations: [operation] })) as { previewId: string };
+    const { changes } = (await run("get_preview_details", { previewId })) as { changes: { after: { pitch: number } }[] };
+    return changes.map((c) => c.after.pitch);
+  };
+  assert.deepEqual(await preview(op), [57, 64, 57, 69, 76]);
+  assert.deepEqual(await preview({ ...op, track: "lead" }), [57, 52, 57, 69, 64]);
+  assert.deepEqual(await preview({ ...op, pitchMode: "nearest" }), [57, 52, 57, 69, 64]);
+  assert.deepEqual(await preview({ ...op, track: "harmony", pitchMode: "octave" }), [57, 64, 57, 69, 76]);
+  assert.deepEqual(
+    await preview({ ...op, notes: [note(0, 57), note(1, { degree: 5, relation: "up" }), note(2, { degree: 1 })] }),
+    [57, 76, 69],
+  );
+  await assert.rejects(preview({ ...op, track: "drums" }));
+  await assert.rejects(preview({ ...op, pitchMode: "random" }));
+  assert.deepEqual(song.patterns[0].notes[2], []);
+});
+
+it("uses the edited note as reference and counts rests when assigning MCP triplet arrows", async (t) => {
+  const song = createBlankSong();
+  song.patterns[0].notes[2].push({ step: 0, pitch: 48, length: 1, velocity: 0.8 });
+  const controller = createChip1App({ initialSong: song, headlessAudio: true });
+  t.after(() => controller.dispose());
+  const session = new EditorSession(controller.mcp);
+  const run = (name: string, input: object) => session.run(parseTool(name, input), new AbortController().signal);
+  const { songId, revision } = (await run("get_song_context", {})) as { songId: string; revision: number };
+  const position = { bar: 1, beat: 1, track: "bass" };
+  const edit = { type: "edit_note", position, set: { relative: { degree: 5 } } };
+  const group = { type: "put_triplet", position: { ...position, beat: 2 }, notation: "s{1 0 5}", octave: 3 };
+  const preview = async (...operations: object[]) => {
+    const { previewId } = (await run("preview_edit", { songId, revision, operations })) as { previewId: string };
+    const { changes } = (await run("get_preview_details", { previewId })) as {
+      changes: [{ after: { pitch: number } }, { after: { slots: { pitch?: number }[] } }];
+    };
+    return [changes[0].after.pitch, ...changes[1].after.slots.map((slot) => slot.pitch)];
+  };
+  assert.deepEqual(await preview(edit, group), [55, 48, undefined, 55]);
+  assert.deepEqual(await preview({ ...edit, pitchMode: "nearest" }, { ...group, relations: ["auto", "auto", "up"] }), [
+    43,
+    48,
+    undefined,
+    67,
+  ]);
+  await assert.rejects(preview({ ...edit, set: { ...edit.set, pitchMidi: 72 } }, group));
 });
