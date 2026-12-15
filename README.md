@@ -42,6 +42,10 @@ Write melodies the way you hum or jot them down on paper using **relative scale 
   - **`Shift+↑` (`W`) / `Shift+↓` (`X`) / `Shift+E`**: Re-apply direction to the note you just wrote.
 - **Left-Hand Durations (`q a s d f`)**:
   - **`f`** = 4 beats (◉), **`d`** = 2 beats (○), **`s`** = 1 beat (♩), **`a`** = 1/2 beat (♪), **`q`** = 1/4 beat (♬).
+  - **We designed these keys around your left hand.** Play `a s d f` from pinky to index finger on the home row.
+    Each key doubles the duration. For a shorter note, reach just above `a` to `q`.
+  - `q` = **Q**uarter · `a` = **A**nd · `s` = **S**ingle · `d` = **D**ouble · `f` = **F**ull
+  - Why **And**? Count “one **and** two **and** three **and** four **and**.” Each **and** falls halfway between beats.
   - **Dotted (`×1.5`)**: **`Option + f/d/s/a/q`** OR **`Shift + F/D/S/A/Q`** (or **`.`**).
 - **`B` — 2-Pass Rhythm Mode (Pitch Mode ↔ Rhythm Mode)**:
   1. Type notes and rests quickly in Pitch Mode (e.g., `17654321` or `12305`).
