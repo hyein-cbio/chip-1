@@ -316,23 +316,27 @@ export function findPrecedingGlobalPitch(
   patternIndex: number,
   step: number,
 ): number | null {
-  const all = flattenChannelNotes(song, channelId);
-  const curGlobal = patternIndex * STEPS_PER_BAR + step;
-  let prevPitch: number | null = null;
-  let prevStart = -1;
-  for (const n of all) {
-    if (n.globalStep >= curGlobal) break;
-    prevStart = n.globalStep;
-    prevPitch = n.pitch;
-  }
-  for (let index = patternIndex; index >= 0 && (index + 1) * STEPS_PER_BAR > prevStart; index--) {
-    for (const group of tripletsIn(song.patterns[index], channelId)) group.slots.forEach((slot, i) => {
-      const start = index * STEPS_PER_BAR + group.step + i * group.spanSteps / 3;
-      if (slot.type === "note" && start < curGlobal && start > prevStart) {
+  // Used on every score redraw: stop at the first nonempty bar instead of sorting the entire channel.
+  for (let index = patternIndex; index >= 0; index--) {
+    const pattern = song.patterns[index];
+    const before = index === patternIndex ? step : pattern.steps;
+    if (before <= 0) continue;
+    let prevPitch: number | null = null;
+    let prevStart = -1;
+    for (const note of pattern.notes[channelId]) {
+      if (note.step < before && note.step >= prevStart) {
+        prevStart = note.step;
+        prevPitch = note.pitch;
+      }
+    }
+    for (const group of tripletsIn(pattern, channelId)) group.slots.forEach((slot, i) => {
+      const start = group.step + i * group.spanSteps / 3;
+      if (slot.type === "note" && start < before && start > prevStart) {
         prevStart = start;
         prevPitch = slot.pitch;
       }
     });
+    if (prevPitch !== null) return prevPitch;
   }
-  return prevPitch;
+  return null;
 }

@@ -4,7 +4,7 @@ import type { AudioEngine } from "../audio/engine.ts";
 import type { ChipSynth, PlayMode } from "../audio/synth.ts";
 import type { Locale, Messages } from "../i18n/index.ts";
 import type { EditReview } from "../mcp/review.ts";
-import type { PitchRelation } from "../model/notation.ts";
+import { PITCH_ARROWS, type PitchMode, type PitchRelation } from "../model/notation.ts";
 import { type SongFileRevision, UndoStack } from "../model/project.ts";
 import { stripUnsafeText } from "../model/songSchema.ts";
 import { tripletsIn } from "../model/triplets.ts";
@@ -67,6 +67,7 @@ export interface AppState {
   // Handwritten relative-interval pen & rhythm-pass state
   penOctave: number; // Base octave for first note / gutter 1..7 markers
   penRefMidi: number; // Reference pitch for relative intervals
+  pitchModes: Record<ChannelId, PitchMode>;
   penRelation: PitchRelation; // Next-note relation: "auto" | "up" | "down" | "same"
   rhythmNoteIndex: number; // Active global event index in Rhythm Mode
   rhythmRestAnchor: { index: number; step: number } | null; // Selection inside a rest spanning a barline
@@ -240,8 +241,17 @@ export function focusChannelRegister(state: AppState, visibleRows?: number): voi
   }
 }
 
+export function pitchRelationLabel(state: AppState, relation = state.penRelation): string {
+  const mode = state.pitchModes[state.activeChannel];
+  const { ribbon } = state.messages;
+  if (relation === "auto") return ribbon.pitchMode[mode];
+  if (relation === "same") return ribbon.relation.same;
+  const labels = mode === "octave" ? ribbon.octaveRelation : ribbon.relation;
+  return PITCH_ARROWS[mode][relation] + " " + labels[relation];
+}
+
 export function announcePitchRelation(state: AppState): void {
-  setStatus(state, state.messages.status.nextRelation(state.messages.ribbon.relation[state.penRelation]));
+  setStatus(state, state.messages.status.nextRelation(pitchRelationLabel(state)));
 }
 
 export function setStatus(

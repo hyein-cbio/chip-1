@@ -169,25 +169,23 @@ export function formatRelativeDegree(degree: number, accidental: -1 | 0 | 1): st
   return `${degree}`;
 }
 
-/**
- * Resolves a 1..7 relative scale degree (+ optional sharp/flat accidental)
- * using the directional relationship with the previous note!
- *
- * Relations:
- * - "auto" (상식적인 관계):
- *     - degree > prevDegree -> 올라감 (strictly above prevMidi)
- *     - degree < prevDegree -> 내려감 (strictly below prevMidi, e.g. 5 > 3: G5 -> E5)
- *     - degree == prevDegree -> 같음 (same octave/pitch as prevMidi; 4 -> 4♯ moves +1st)
- * - "up" (올라감 ↗):
- *     - Smallest MIDI pitch of target degree strictly > prevMidi
- *       (e.g., 5 [G5] -> [up] 3 = E6, 한 옥타브 위 미!  5 [G5] -> [up] 5 = G6!)
- * - "down" (내려감 ↘):
- *     - Largest MIDI pitch of target degree strictly < prevMidi
- *       (e.g., 3 [E5] -> [down] 5 = G4, 한 옥타브 아래 솔!  5 [G5] -> [down] 5 = G4!)
- * - "same" (같음 ＝):
- *     - Nearest pitch to prevMidi (exact unison when degree == prevDegree)
- */
-export function resolveRelativeDegreePitch(
+export type PitchMode = "nearest" | "octave";
+export const PITCH_ARROWS = {
+  nearest: { up: "↗", down: "↘" },
+  octave: { up: "↑", down: "↓" },
+} as const;
+
+export function defaultPitchMode(channel: ChannelId): PitchMode {
+  return channel === 2 ? "octave" : "nearest";
+}
+
+/** The pen uses a narrower range than MCP's MIDI input. */
+export function resolveRelativeDegreePitch(...args: Parameters<typeof relativeMidi>): number | null {
+  const pitch = relativeMidi(...args);
+  return pitch === null ? null : clamp(pitch, 24, 96);
+}
+
+export function relativeMidi(
   degree: number,
   accidental: -1 | 0 | 1,
   prevMidi: number | null,
@@ -195,44 +193,22 @@ export function resolveRelativeDegreePitch(
   relation: PitchRelation,
   rootNote: number,
   scale: ScaleId,
+  mode: PitchMode = "nearest",
 ): number | null {
-  if (degree < 1 || degree > 7) return null;
-  const intervals = getDiatonicIntervals(scale);
-  const semiOffset = intervals[degree - 1] + accidental;
-  const targetPc = mod(rootNote + semiOffset, 12);
-
-  // First note (no previous note): place in baseOctave (shifted by relation if explicitly requested)
-  if (prevMidi === null) {
-    let midi = (baseOctave + 1) * 12 + rootNote + semiOffset;
-    if (relation === "up") midi += 12;
-    else if (relation === "down") midi -= 12;
-    return clamp(midi, 24, 96);
+  if (!Number.isInteger(degree) || degree < 1 || degree > 7) return null;
+  const offset = getDiatonicIntervals(scale)[degree - 1] + accidental;
+  const shift = relation === "up" ? 1 : relation === "down" ? -1 : 0;
+  if (prevMidi === null || mode === "octave") {
+    // Registers start on the tonic, not necessarily C. Arrows move the entire register.
+    const register = prevMidi === null ? baseOctave + 1 : Math.floor((prevMidi - rootNote) / 12);
+    return (register + shift) * 12 + rootNote + offset;
   }
 
-  const prevPc = mod(prevMidi, 12);
-
-  if (relation === "auto" || relation === "same") {
-    // Nearest pitch matching targetPc within [-6, +6] semitones:
-    // - 5(G5) -> 3 = E5 (-3st, 상식적 하행 5 > 3)
-    // - 1(C5) -> 7 = B4 (-1st, 도 -> 시 자연 하행: 17654321 = C5 B4 A4 G4 F4 E4 D4 C4!)
-    // - 7(B5) -> 1 = C6 (+1st, 시 -> 높은 도 자연 상행!)
-    // - same pitch class (incl. enharmonic 6♭ -> 6♭) = 0st (유니즌!)
-    let diff = (targetPc - prevPc + 12) % 12;
-    if (diff > 6) diff -= 12;
-    return clamp(prevMidi + diff, 24, 96);
-  }
-
-  if (relation === "up") {
-    // Smallest MIDI strictly > prevMidi with pitch class == targetPc
-    let diff = (targetPc - prevPc + 12) % 12;
-    if (diff === 0) diff = 12; // same pitch class goes UP 1 octave!
-    return clamp(prevMidi + diff, 24, 96);
-  }
-
-  // relation === "down": Largest MIDI strictly < prevMidi with pitch class == targetPc
-  let diff = (prevPc - targetPc + 12) % 12;
-  if (diff === 0) diff = 12; // same pitch class goes DOWN 1 octave!
-  return clamp(prevMidi - diff, 24, 96);
+  // Strict direction for arrows; auto/same choose the closer pitch, breaking tritone ties upward.
+  let diff = mod(rootNote + offset - prevMidi, 12);
+  if (shift > 0 && diff === 0) diff = 12;
+  else if (shift < 0 || (shift === 0 && diff > 6)) diff -= 12;
+  return prevMidi + diff;
 }
 
 /**
@@ -304,7 +280,7 @@ export interface ScoreToken {
 
 /**
  * Converts a channel's pattern notes into compact sheet-music notation tokens
- * showing relative degrees (1..7 + ♯/♭) and direction arrows when crossing octaves!
+ * showing arrows only where the active input rule would predict a different pitch.
  */
 export function buildScoreTokens(
   notes: readonly Note[],
@@ -313,6 +289,9 @@ export function buildScoreTokens(
   rootNote = 0,
   scale: ScaleId = "major",
   groups: readonly TripletGroup[] = [],
+  mode = defaultPitchMode(channelId),
+  previous: number | null = null,
+  baseOctave?: number,
 ): ScoreToken[] {
   const tokens: ScoreToken[] = [];
 
@@ -334,8 +313,15 @@ export function buildScoreTokens(
 
   const sorted = [...notes].sort((a, b) => a.step - b.step);
   let s = 0;
-  let prevPitch: number | null = null;
-  let prevDeg: number | null = null;
+  function labelPitch(pitch: number): string {
+    const { degree, accidental } = midiToRelativeDegree(pitch, rootNote, scale);
+    const predicted = previous === null && baseOctave === undefined ? pitch
+      : relativeMidi(degree, accidental, previous, baseOctave ?? 4, "auto", rootNote, scale, mode);
+    previous = pitch;
+    const shift = predicted === null ? 0 : (pitch - predicted) / 12;
+    const arrow = PITCH_ARROWS[mode][shift > 0 ? "up" : "down"];
+    return arrow.repeat(Math.abs(shift)) + formatRelativeDegree(degree, accidental);
+  }
 
   while (s < steps) {
     const note = sorted.find((n) => n.step === s);
@@ -344,37 +330,23 @@ export function buildScoreTokens(
     if (group) {
       const length = group.spanSteps / 3;
       group.slots.forEach((slot, index) => {
-        const relative = slot.type === "note" ? midiToRelativeDegree(slot.pitch, rootNote, scale) : null;
         const key = TRIPLET_KEYS[TRIPLET_SPANS.findIndex(span => span === group.spanSteps)];
-        const pitch = relative ? formatRelativeDegree(relative.degree, relative.accidental) : "0";
+        const pitch = slot.type === "note" ? labelPitch(slot.pitch) : "0";
         tokens.push({ step: s + index * length, length, triplet: { group, index }, beatBoundary: index === 0 && beatBoundary,
           durationLabel: index === 0 ? key + "{" : index === 2 ? "}" : "3",
           pitchLabel: (slot.type === "note" && slot.tie ? "&" : "") + pitch, isRest: slot.type === "rest" });
-        if (slot.type === "note" && relative) { prevPitch = slot.pitch; prevDeg = relative.degree; }
       });
       s += group.spanSteps;
     } else if (note) {
       const len = Math.min(note.length, steps - s);
-      const { degree, accidental } = midiToRelativeDegree(note.pitch, rootNote, scale);
-      let arrow = "";
-      if (prevPitch !== null && prevDeg !== null) {
-        // Highlight non-default octave leaps with ↗ or ↘!
-        if (note.pitch > prevPitch && degree <= prevDeg) {
-          arrow = "↗";
-        } else if (note.pitch < prevPitch && degree >= prevDeg) {
-          arrow = "↘";
-        }
-      }
       tokens.push({
         step: s,
         length: len,
         durationLabel: durationSymbol(len),
-        pitchLabel: `${arrow}${formatRelativeDegree(degree, accidental)}`,
+        pitchLabel: labelPitch(note.pitch),
         isRest: false,
         beatBoundary,
       });
-      prevPitch = note.pitch;
-      prevDeg = degree;
       s += Math.max(1, len);
     } else {
       const nextNote = sorted.find((n) => n.step > s);

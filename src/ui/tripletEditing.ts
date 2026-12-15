@@ -2,7 +2,9 @@ import type { Key } from "tui";
 import { resolveRelativeDegreePitch } from "../model/notation.ts";
 import { findGlobalEventIndex } from "../model/rhythmPass.ts";
 import { midiToName } from "../model/theory.ts";
-import { changeTripletSlot, setTriplets, TripletError, tripletsIn, validateTriplet, validateTripletOverlaps } from "../model/triplets.ts";
+import {
+  changeTripletSlot, setTriplets, TripletError, tripletPitchReference, tripletsIn, validateTriplet, validateTripletOverlaps,
+} from "../model/triplets.ts";
 import { cloneSong, type Song, type TripletGroup } from "../model/types.ts";
 import { leaveRepitch, readDegreeKey } from "./pitchEntry.ts";
 import { getActivePattern, setStatus, syncCursorRowToPitch, type AppState } from "./state.ts";
@@ -67,10 +69,9 @@ export function handleTripletKey(state: AppState, key: Key): boolean {
     }
     next.step += delta;
   } else if (degree) {
-    const reference = slot.type === "note" ? slot : group.slots.slice(0, index).findLast(item => item.type === "note")
-      ?? group.slots.slice(index + 1).find(item => item.type === "note");
-    const pitch = resolveRelativeDegreePitch(degree.degree, degree.accidental, reference?.pitch ?? state.penRefMidi,
-      state.penOctave, "auto", state.song.rootNote, state.song.scale);
+    const reference = tripletPitchReference(group, index) ?? state.penRefMidi;
+    const pitch = resolveRelativeDegreePitch(degree.degree, degree.accidental, reference,
+      state.penOctave, "auto", state.song.rootNote, state.song.scale, state.pitchModes[state.activeChannel]);
     if (pitch === null) return true;
     changeTripletSlot(next, index, { type: "note", pitch, velocity: slot.type === "note" ? slot.velocity : 0.88 });
   } else if (key.name === "char" && !key.alt && key.text === "0") {

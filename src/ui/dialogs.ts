@@ -756,6 +756,7 @@ function drawHelpDialog(frame: Frame, state: AppState): void {
   const controls = [
     ["Space", m.playback],
     ["F5", m.language],
+    [shortcutLabel("pitchMode"), m.pitchMode],
     ["V", m.grid],
     ["Tab / F1..F4", m.channel],
     [`I / ${shortcutLabel("chip")}`, m.chip],

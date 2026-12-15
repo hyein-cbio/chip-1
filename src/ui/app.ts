@@ -27,6 +27,7 @@ import {
   MAC_OPTION_DURATION_MAP,
   midiToRelativeDegree,
   type PitchRelation,
+  defaultPitchMode,
   resolveRelativeDegreePitch,
   toggleDottedDuration,
 } from "../model/notation.ts";
@@ -98,6 +99,7 @@ import { createEditorShortcuts } from "./shortcuts.ts";
 import { drawSidebar } from "./sidebar.ts";
 import {
   announcePitchRelation,
+  pitchRelationLabel,
   type AppState,
   currentScoreNote,
   focusChannelRegister,
@@ -367,6 +369,7 @@ function writePenRelativeDegree(
     relUsed,
     state.song.rootNote,
     state.song.scale,
+    state.pitchModes[state.activeChannel],
   );
   if (pitch === null) return;
 
@@ -432,7 +435,7 @@ function writePenRelativeDegree(
   }
 
   const degLabel = formatRelativeDegree(degree, accidental);
-  const relBadge = relUsed === "auto" ? "" : ` (${state.messages.ribbon.relation[relUsed]})`;
+  const relBadge = relUsed === "auto" ? "" : ` (${pitchRelationLabel(state, relUsed)})`;
   setStatus(
     state,
     orderIncomplete ? state.messages.status.orderIncomplete
@@ -484,6 +487,7 @@ function reapplyRelationToLastNote(state: AppState, relation: PitchRelation): bo
       relation,
       state.song.rootNote,
       state.song.scale,
+      state.pitchModes[state.activeChannel],
     );
     // If already strictly above/below and user presses up/down again, allow extra octave leap
     if (nextPitch === target.pitch && relation === "up") {
@@ -504,7 +508,7 @@ function reapplyRelationToLastNote(state: AppState, relation: PitchRelation): bo
   setStatus(
     state,
     state.messages.status.revisedRelation(
-      state.messages.ribbon.relation[relation],
+      pitchRelationLabel(state, relation),
       formatRelativeDegree(degree, accidental),
       midiToName(nextPitch),
     ),
@@ -700,6 +704,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     repitch: null,
     penOctave: 5,
     penRefMidi: 72,
+    pitchModes: [defaultPitchMode(0), defaultPitchMode(1), defaultPitchMode(2), defaultPitchMode(3)],
     penRelation: "auto",
     rhythmNoteIndex: 0,
     rhythmRestAnchor: null,
@@ -1126,7 +1131,7 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
     const degree = readDegreeKey(key);
     if (degree) {
       const pitch = resolveRelativeDegreePitch(degree.degree, degree.accidental, note.pitch, state.penOctave,
-        state.penRelation, state.song.rootNote, state.song.scale);
+        state.penRelation, state.song.rootNote, state.song.scale, state.pitchModes[state.activeChannel]);
       if (pitch !== null) {
         if (pitch !== note.pitch) {
           state.undo.push(state.song);
@@ -1364,6 +1369,14 @@ export function createChip1App(config: Chip1AppConfig = {}): Chip1Controller {
   };
 
   const handleShortcut = createEditorShortcuts({
+    pitchMode: () => {
+      const channel = state.activeChannel;
+      if (channel === 3) return;
+      const mode = state.pitchModes[channel] === "nearest" ? "octave" : "nearest";
+      state.pitchModes[channel] = mode;
+      state.penRelation = "auto";
+      setStatus(state, state.messages.ribbon.pitchMode[mode], "info");
+    },
     repitch: () => toggleRepitch(state),
     save: saveCurrentSong,
     undo: undoEdit,

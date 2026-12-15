@@ -149,7 +149,7 @@ export function handleRepitchKey(state: AppState, key: Key): boolean {
   // Anchor the first edit to the original register; later edits follow the preceding note.
   const pitch = resolveRelativeDegreePitch(
     degree.degree, degree.accidental, notes[pass.index - 1]?.pitch ?? note.pitch, state.penOctave,
-    state.penRelation, state.song.rootNote, state.song.scale,
+    state.penRelation, state.song.rootNote, state.song.scale, state.pitchModes[state.activeChannel],
   );
   if (pitch === null) return true;
   if (note.pitch !== pitch) {

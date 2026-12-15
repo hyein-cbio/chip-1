@@ -89,8 +89,16 @@ export function validateTripletOverlaps(song: Song): void {
   check(song.order, true);
 }
 
+/** A rest borrows its register from the closest preceding note, then the next note. */
+export function tripletPitchReference(group: TripletGroup, index: number): number | undefined {
+  const slot = group.slots[index];
+  if (slot.type === "note") return slot.pitch;
+  return group.slots.slice(0, index).findLast(s => s.type === "note")?.pitch
+    ?? group.slots.slice(index + 1).find(s => s.type === "note")?.pitch;
+}
+
 /** Parse CHIP-1 degree notation, not MML. Resolve pitches before validating ties. */
-export function parseTriplet(text: string, step: number, resolvePitch: (degree: number) => number): TripletGroup {
+export function parseTriplet(text: string, step: number, resolvePitch: (degree: number, slot: number) => number): TripletGroup {
   const match = /^([qasdf])\s*\{([^{}]*)\}$/.exec(text.trim());
   if (!match) throw new TripletError(`step ${step + 1}: expected q/a/s/d/f{…}`);
   const body = match[2];
@@ -105,7 +113,7 @@ export function parseTriplet(text: string, step: number, resolvePitch: (degree: 
     } else {
       if (token === "0" && tie) throw new TripletError(`step ${step + 1}, slot ${slots.length + 1}: cannot tie to a rest`);
       slots.push(token === "0" ? { type: "rest" } : {
-        type: "note", pitch: resolvePitch(Number(token)), velocity: 0.88, ...(tie ? { tie: true } : {}),
+        type: "note", pitch: resolvePitch(Number(token), slots.length), velocity: 0.88, ...(tie ? { tie: true } : {}),
       });
       tie = false;
     }

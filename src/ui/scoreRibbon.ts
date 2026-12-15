@@ -6,13 +6,13 @@ import {
   type PitchRelation,
   toggleDottedDuration,
 } from "../model/notation.ts";
-import { flattenChannelEvents } from "../model/rhythmPass.ts";
+import { findPrecedingGlobalPitch, flattenChannelEvents } from "../model/rhythmPass.ts";
 import { tripletsIn } from "../model/triplets.ts";
 import { currentTriplet, selectTripletSlot } from "./tripletEditing.ts";
 import type { ChannelId } from "../model/types.ts";
 import { drawPointerButton } from "./controls.ts";
 import { toggleRepitch } from "./pitchEntry.ts";
-import { announcePitchRelation, currentScoreNote, getActivePattern, setStatus, type AppState } from "./state.ts";
+import { announcePitchRelation, currentScoreNote, getActivePattern, pitchRelationLabel, setStatus, type AppState } from "./state.ts";
 import { COLORS } from "./theme.ts";
 
 const REL_CYCLE: readonly PitchRelation[] = ["auto", "up", "down", "same"];
@@ -79,7 +79,8 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
 
   const isRhythm = state.inputMode === "rhythm" && state.activeChannel !== 3;
   const allChNotes = isRhythm ? flattenChannelEvents(state.song, state.activeChannel) : [];
-  const relationBadge = ` ${ribbon.relation[state.penRelation]} `;
+  const label = pitchRelationLabel(state);
+  const relationBadge = ` ${label} `;
   const relationWidth = width(relationBadge);
   const positionBadge = state.repitch
     ? ` #${Math.min(state.repitch.index + 1, notes.length)}/${notes.length} `
@@ -100,6 +101,9 @@ export function drawScoreRibbon(frame: Frame, rect: Rect, state: AppState): void
     state.song.rootNote,
     state.song.scale,
     tripletsIn(pattern, state.activeChannel),
+    state.pitchModes[state.activeChannel],
+    state.activeChannel === 3 ? null : findPrecedingGlobalPitch(state.song, state.activeChannel, state.activePattern, 0),
+    state.penOctave,
   );
   const selectedTriplet = currentTriplet(state);
 

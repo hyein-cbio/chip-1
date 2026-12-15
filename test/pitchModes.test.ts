@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { createTestApp } from "tui";
+import { buildScoreTokens } from "../src/model/notation.ts";
+import { createBlankSong } from "../src/model/presets.ts";
+import { parseTriplet } from "../src/model/triplets.ts";
+import { createChip1App } from "../src/ui/app.ts";
+
+it("keeps fifths in the bass register, moves the register on arrows and overrides only the active channel", (t) => {
+  const controller = createChip1App({ initialSong: createBlankSong(), headlessAudio: true });
+  t.after(() => controller.dispose());
+  const app = createTestApp({ ...controller.options, columns: 100, rows: 32 });
+  const pitches = (channel: number) => controller.state.song.patterns[0].notes[channel].map((n) => n.pitch);
+  app.press("f3");
+  app.type("q1515w15x1");
+  assert.deepEqual(pitches(2), [36, 43, 36, 43, 48, 55, 36]);
+  app.press("f7");
+  app.type("5");
+  assert.equal(pitches(2).at(-1), 31);
+  app.press("f2");
+  app.type("15");
+  assert.deepEqual(pitches(1), [60, 55]);
+  app.press("f7");
+  app.type("1");
+  assert.equal(pitches(1).at(-1), 48);
+  assert.equal(controller.state.pitchModes[0], "nearest");
+  assert.equal(controller.state.pitchModes[2], "nearest");
+});
+
+it("redraws the same pitches in the ribbon, gutter and direction badge when F7 changes notation", (t) => {
+  const controller = createChip1App({ initialSong: createBlankSong(), headlessAudio: true });
+  t.after(() => controller.dispose());
+  const app = createTestApp({ ...controller.options, columns: 120, rows: 38 });
+  app.press("f3");
+  app.type("q151w1x1");
+  const original = structuredClone(controller.state.song);
+  assert.ok(app.find("1 5 1 ↑1"));
+  assert.ok(app.find("↓1 0"));
+  assert.ok(app.find(" 5 G2"));
+  assert.equal(app.find("↑5 G3"), null);
+  assert.equal(app.find("↓5 G1"), null);
+  app.press("up");
+  assert.ok(app.find("↑ +1 Oct"));
+  assert.ok(app.find("↑5 G3"));
+  assert.equal(app.find(" 5 G2"), null);
+  assert.equal(app.find("↓5 G1"), null);
+  app.press("f7");
+  assert.ok(app.find("1 ↗5 ↘1 ↗1"));
+  assert.ok(app.find("↘1 0"));
+  assert.equal(app.find("↗5 G2"), null);
+  assert.ok(app.find(" 5 G1"));
+  app.press("down");
+  assert.ok(app.find("↘ Down"));
+  assert.ok(app.find("↘5 G1"));
+  assert.equal(app.find("↗5 G2"), null);
+  app.press("escape");
+  assert.ok(app.find(" 5 G1"));
+  assert.deepEqual(controller.state.song, original);
+  app.type("w");
+  assert.ok(app.find("↗5 G2"));
+  app.type("5");
+  assert.equal(app.find("↗5 G2"), null);
+  assert.ok(app.find(" 5 G2"));
+});
+
+it("keeps the preceding bar's pitch across rests and triplets, including a descending tritone", () => {
+  const group = parseTriplet("s{1 0 5}", 0, (degree) => (degree === 1 ? 57 : 64));
+  const notes = [{ step: 4, pitch: 58, length: 4, velocity: 0.8 }];
+  const labels = (mode: "nearest" | "octave") => buildScoreTokens(notes, 2, 8, 9, "major", [group], mode, 45).map((t) => t.pitchLabel);
+  assert.deepEqual(labels("nearest"), ["↗1", "0", "↗5", "↘1♯"]);
+  assert.deepEqual(labels("octave"), ["↑1", "0", "5", "1♯"]);
+});

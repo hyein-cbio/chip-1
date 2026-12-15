@@ -132,7 +132,8 @@ describe("Music Theory, Notation & MML", () => {
 
     const tokens = buildScoreTokens(notes, 0, 16, 0, "major");
     assert.ok(tokens.some((t) => t.pitchLabel.includes("3")));
-    assert.ok(tokens.some((t) => t.pitchLabel.includes("↗")));
+    assert.equal(tokens[2].pitchLabel, "1", "G5 to C6 is already the nearest motion");
+    assert.equal(buildScoreTokens(notes, 0, 16, 0, "major", [], "octave")[2].pitchLabel, "↑1");
   });
 
   it("starts Blank Canvas in C major", () => {
@@ -568,9 +569,10 @@ describe("CHIP-1 TUI Handwritten Pen Mode & Multi-Chip UI (createTestApp)", () =
       app.press("backspace");
       assert.equal(ctrl.state.song.patterns[0].notes[0].length, 5);
 
-      // Score ribbon & gutter show 1..7 relative notation & 1 C5 gutter marker
+      // From G#5, the nearest tonic is C6. C5 now requires an explicit downward prefix.
       const scoreScreen = app.screen().join("\n");
-      assert.ok(scoreScreen.includes("1 C5"));
+      assert.ok(scoreScreen.includes("1 C6"));
+      assert.ok(!scoreScreen.includes("1 C5"));
       assert.ok(scoreScreen.includes("q:♬¼"));
       assert.ok(scoreScreen.includes("f:◉4"));
 

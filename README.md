@@ -34,11 +34,13 @@ Write melodies the way you hum or jot them down on paper using **relative scale 
 - **`1 2 3 4 5 6 7`**: Relative scale degrees (Do Re Mi Fa Sol La Ti) — `8/9` are unused; **`0`** inserts a rest.
 - **`Shift + 1..7` (`! @ # $ % ^ &`)**: Sharp (`♯`, e.g., `Shift+4` = `4♯`).
 - **`Option + 1..7` (`alt+1..7` or macOS `¡ ™ £ ¢ ∞ § ¶`)**: Flat (`♭`, e.g., `Option+6` = `6♭`).
-- **Directional Pitch Relation (Up / Down / Same)**:
-  - Default: Nearest musical motion (±6 semitones).
-  - **`↑` (or `w`)**: Next note goes **↗ up** — e.g., `5` → `↑` → `3` jumps up an octave (`G5 → E6`).
-  - **`↓` (or `x`)**: Next note goes **↘ down** — e.g., `3` → `↓` → `5` drops down (`E5 → G4`).
-  - **`=` (or `e`)**: Next note stays the **= same**.
+- **Pitch entry by channel (F7)**:
+  - **CH1 Lead and CH2 Harmony — Nearest**: Choose the closest pitch within ±6 semitones, going up on ties. From C5, `1515` gives C5 G4 C5 G4.
+  - **CH3 Bass — Octave**: Stay in the current tonic-to-seventh register. From C2, `1515` alternates the root and fifth above it: C2 G2 C2 G2.
+  - **↑ / ↓ (or w / x)**: In Nearest, force the next note upward or downward. In Octave, shift the register up or down one octave until the next arrow. Example: `1 ↑ 5 1 ↓ 5` → C2 G3 C3 G2.
+  - **= (or e)**: Follow the current mode’s default rule without forcing a direction.
+  - The score marks exceptions with **↗ ↘** (Nearest) or **↑ ↓** (Octave). The piano roll’s left column shows only the pitches you can enter next. Arrows appear there only while a direction is selected.
+  - **F7** switches only the current channel for this session. Existing notes stay unchanged. All examples above are in C major.
   - **`Shift+↑` (`W`) / `Shift+↓` (`X`) / `Shift+E`**: Re-apply direction to the note you just wrote.
 - **Left-Hand Durations (`q a s d f`)**:
   - **`f`** = 4 beats (◉), **`d`** = 2 beats (○), **`s`** = 1 beat (♩), **`a`** = 1/2 beat (♪), **`q`** = 1/4 beat (♬).

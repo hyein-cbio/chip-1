@@ -1,14 +1,15 @@
 import { drawBox, type Frame, type Key, paint, type Rect, text } from "tui";
 import { foldMidiToChipRange } from "../audio/chips.ts";
-import { scaleDegreeForMidi } from "../model/notation.ts";
+import { PITCH_ARROWS, relativeMidi } from "../model/notation.ts";
 import { canMoveNote, findNoteAt, toggleNoteInPattern } from "../model/project.ts";
-import { findGlobalEventIndex } from "../model/rhythmPass.ts";
-import { overlapsTriplets, tripletsIn } from "../model/triplets.ts";
+import { findGlobalEventIndex, findPrecedingGlobalPitch } from "../model/rhythmPass.ts";
+import { overlapsTriplets, tripletPitchReference, tripletsIn } from "../model/triplets.ts";
 import { currentTriplet, selectTripletSlot } from "./tripletEditing.ts";
 import { isPitchInScale, isRootPitch, midiToName, mod } from "../model/theory.ts";
 import { CHIP_ENGINE_MAP, DRUM_LANES, type ChannelId } from "../model/types.ts";
 import { drawScoreRibbon, scoreRibbonRows } from "./scoreRibbon.ts";
 import {
+  currentScoreNote,
   getActivePattern,
   getChannelRows,
   scrollPianoRoll,
@@ -256,6 +257,21 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
       ? ([0, 1, 2] as ChannelId[]).filter((id) => id !== state.activeChannel)
       : [];
 
+  // Show only the pitches the next digit can enter, including any pending direction.
+  const degreeHints = new Map<number, string>();
+  if (state.inputMode === "pen" && state.activeChannel !== 3) {
+    const mode = state.pitchModes[state.activeChannel];
+    const previous = selectedTriplet ? tripletPitchReference(selectedTriplet.group, selectedTriplet.index) ?? state.penRefMidi
+      : currentScoreNote(state)?.note.pitch
+        ?? findPrecedingGlobalPitch(state.song, state.activeChannel, state.activePattern, state.cursorStep);
+    const relation = selectedTriplet ? "auto" : state.penRelation;
+    const arrow = relation === "up" || relation === "down" ? PITCH_ARROWS[mode][relation] : " ";
+    for (let degree = 1; degree <= 7; degree++) {
+      const midi = relativeMidi(degree, 0, previous, state.penOctave, relation, state.song.rootNote, state.song.scale, mode);
+      if (midi !== null && midi >= 24 && midi <= 96) degreeHints.set(midi, arrow + degree);
+    }
+  }
+
   for (let r = 0; r < gridRows; r++) {
     const rowIdx = state.scrollRow + r;
     const y = gridY + r;
@@ -284,12 +300,8 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
       const inScale = isPitchInScale(pitch, state.song.rootNote, state.song.scale);
       const black = isBlackKey(pitch);
       const name = midiToName(pitch).padEnd(3, " ");
-      const deg =
-        state.inputMode === "pen"
-          ? scaleDegreeForMidi(pitch, state.penOctave, state.song.rootNote, state.song.scale)
-          : null;
-      const degPrefix = deg !== null ? `${deg} ` : isRowRoot ? "▸ " : "  ";
-      gutterLabel = ` ${degPrefix}${name} `;
+      const deg = degreeHints.get(pitch);
+      gutterLabel = `${deg ?? (isRowRoot ? " ▸" : "  ")} ${name} `;
       gutterBg = isCursorRow
         ? COLORS.bgCursor
         : isRowRoot
@@ -299,7 +311,7 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
             : COLORS.bgPanel;
       gutterFg = isCursorRow
         ? COLORS.accentCyan
-        : deg !== null
+        : deg !== undefined
           ? isRowRoot
             ? COLORS.accentGold
             : COLORS.accentCyan

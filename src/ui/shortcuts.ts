@@ -15,6 +15,7 @@ const BINDINGS = {
   wav: ["ctrl+e"],
   score: ["ctrl+f"],
   midi: ["f6"],
+  pitchMode: ["f7"],
   patch: ["ctrl+w"],
   duty: ["ctrl+d"],
   ghosts: ["ctrl+g"],

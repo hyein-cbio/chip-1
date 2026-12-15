@@ -84,8 +84,10 @@ export const ko = {
     grid: "Space 재생 · Enter 음 입력 · V 음정 · B 박자 · Ctrl+C 종료",
   },
   ribbon: {
+    pitchMode: { nearest: "가까운 음", octave: "같은 옥타브" },
     modes: { pen: "✎ 음정", rhythm: "♫ 박자", repitch: "↻ 음정만 변경", grid: "⊞ 피아노 롤" },
-    relation: { auto: "· 기본", up: "↗ 올라감", down: "↘ 내려감", same: "= 같음" },
+    relation: { up: "올라감", down: "내려감", same: "= 같음" },
+    octaveRelation: { up: "+1옥타브", down: "−1옥타브" },
     hints: {
       pen: "1–7 음 / 0 쉼표 · ↑↓= 관계 · B 박자 · T 붙임줄",
       repitch: "1–7 음정 변경 · ←→ 선택 · ↑↓= 방향 · Ctrl+U / Esc 나가기",
@@ -155,6 +157,7 @@ export const ko = {
     erase: "지우고 되감기. 박자 모드에서는 이전 음으로 이동",
     playback: "재생 / 일시정지",
     language: "화면 언어 변경",
+    pitchMode: "현재 채널의 가까운 음 / 같은 옥타브 전환",
     grid: "음정 모드와 피아노 롤 전환",
     channel: "채널 선택 (리드/화음/베이스/드럼)",
     chip: "사운드 엔진 선택",
