@@ -170,6 +170,15 @@ All four builds must pass type checking and tests before the workflow creates th
 
 ## MCP editing (macOS and Linux)
 
+**Breaking change in 0.1.1:** `put_triplet` without `pitchMode` now uses `nearest` for lead and harmony instead of the old fixed-octave
+rule. The same request can produce different MIDI pitches or fail with `INVALID_INPUT` if a pitch falls outside the MIDI range. Bass still
+defaults to `octave`. This change does not rewrite saved songs or change edits that specify absolute MIDI pitches.
+
+To replay an older `put_triplet` with the same pitches, add `"pitchMode":"octave"` to that operation. For example, in C major at octave 4,
+lead `s{1 7 1}` changes from `[60, 71, 60]` to `[60, 59, 60]` with the new default; `"pitchMode":"octave"` preserves `[60, 71, 60]`.
+Run the bridge and editor from the same CHIP-1 version. Clients that also support 0.1.0 should check `tools/list` for `pitchMode` support
+before sending the field; 0.1.0 rejects it.
+
 MCP is off by default. Start the editor with a session name, then configure your MCP client to launch a separate stdio bridge with that same name:
 
 ```bash

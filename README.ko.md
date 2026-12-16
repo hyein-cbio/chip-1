@@ -169,6 +169,15 @@ gh workflow run desktop-release.yml -f tag=v0.1.0 -f publish=false
 
 ## MCP 편집 (macOS 및 Linux)
 
+**0.1.1 하위 호환성 변경:** `pitchMode`를 생략한 `put_triplet`은 이제 리드·화음에서 기존 고정 옥타브 대신 `nearest`를 사용합니다.
+같은 요청의 MIDI 음높이가 달라질 수 있고, MIDI 범위를 벗어나면 `INVALID_INPUT`으로 거부됩니다. 베이스의 기본값은 여전히 `octave`입니다.
+저장된 곡이나 절대 MIDI 번호를 지정하는 편집에는 영향이 없습니다.
+
+기존 `put_triplet`을 같은 음높이로 다시 실행하려면 해당 작업에 `"pitchMode":"octave"`를 추가하세요. 예를 들어 C장조 4옥타브에서
+리드에 `s{1 7 1}`을 입력하면 새 기본값은 `[60, 71, 60]` 대신 `[60, 59, 60]`을 만들고, `"pitchMode":"octave"`를 쓰면 기존 음높이가 유지됩니다.
+브리지와 편집기는 같은 CHIP-1 버전으로 실행하세요. 0.1.0도 지원하는 클라이언트는 `tools/list`에서 `pitchMode` 지원 여부를 먼저 확인하세요.
+0.1.0은 이 필드를 거부합니다.
+
 MCP는 기본적으로 꺼져 있습니다. 세션 이름을 지정해 편집기를 시작한 뒤, MCP 클라이언트에서 같은 이름으로 별도의 stdio 브리지를 실행하도록 설정하세요.
 
 ```bash

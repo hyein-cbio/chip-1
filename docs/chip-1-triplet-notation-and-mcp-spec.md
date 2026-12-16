@@ -46,7 +46,9 @@ MCP에서는 `s{1 0 3}`처럼 닫는 `}`까지 쓴다. 숫자 하나가 칸 하�
 }
 ```
 
-- `put_triplet`의 도수는 곡 조성에 맞춰 고정 옥타브에서 해석한다(`octave` 기본값 4). `replace: true`는 같은 위치에서 시작하는 묶음이나 삽입 범위에 온전히 포함되는 일반 음을 교체한다. 범위에 걸친 음을 잘라내지는 않는다.
+- `put_triplet`은 곡의 조성과 `octave`(기본값 4)를 기준으로 첫 음을 계산한다. 0.1.1부터 리드·화음은 `nearest`, 베이스는 `octave`가 기본이다.
+  기존 고정 옥타브 동작을 원하면 `"pitchMode":"octave"`를 지정한다. 자세한 내용은 [MCP 변경 안내](../README.ko.md#mcp-편집-macos-및-linux)를 참고한다.
+- `replace: true`는 같은 위치에서 시작하는 묶음이나 삽입 범위에 온전히 포함되는 일반 음을 교체한다. 범위에 걸친 음을 잘라내지는 않는다.
 - `resize_triplet`은 `groupRef`와 `spanSteps`, `remove_triplet`은 `groupRef`를 받는다. `edit_triplet_slot`에는 `slotRef`와 `set`을 전달한다(예: `{"type":"note","pitchMidi":67}`). 음높이를 바꿀 때 연결을 유지하는 것이 기본이며, `breakTies: true`면 편집할 칸의 양쪽 연결을 끊는다.
 - 기본값은 지정한 재생 마디만 편집하는 것이다. 공유 패턴 전체에 적용하려면 `repeat: "all_repeats"`를 지정한다. `get_preview_details`에서 차이를 확인하고, 수정안을 미리 들은 뒤 승인하면 한 번의 Undo로 되돌릴 수 있다. 지난 리비전의 참조나 같은 작업에서 이미 제거된 묶음의 참조를 쓰면 일괄 편집 전체를 거절한다.
 
