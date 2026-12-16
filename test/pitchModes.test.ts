@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { createTestApp } from "tui";
 import { EditorSession } from "../src/mcp/editor.ts";
-import { parseTool } from "../src/mcp/tools.ts";
+import { EditError, parseTool } from "../src/mcp/tools.ts";
 import { buildScoreTokens } from "../src/model/notation.ts";
 import { createBlankSong } from "../src/model/presets.ts";
 import { parseTriplet } from "../src/model/triplets.ts";
@@ -132,4 +132,40 @@ it("uses the edited note as reference and counts rests when assigning MCP triple
     67,
   ]);
   await assert.rejects(preview({ ...edit, set: { ...edit.set, pitchMidi: 72 } }, group));
+});
+
+it("uses nearest for lead and harmony triplets unless fixed octaves are requested", async (t) => {
+  for (const high of [false, true]) {
+    const song = createBlankSong();
+    song.rootNote = high ? 11 : 0;
+    const controller = createChip1App({ initialSong: song, headlessAudio: true });
+    t.after(() => controller.dispose());
+    const session = new EditorSession(controller.mcp);
+    const run = (name: string, input: object) => session.run(parseTool(name, input), new AbortController().signal);
+    const { songId, revision } = (await run("get_song_context", {})) as { songId: string; revision: number };
+    const previewPitches = async (track: string, pitchMode?: "octave") => {
+      const op = {
+        type: "put_triplet",
+        position: { bar: 1, beat: 1, track },
+        notation: high ? "s{7 4 7}" : "s{1 7 1}",
+        octave: high ? 7 : 4,
+        ...(pitchMode === undefined ? {} : { pitchMode }),
+      };
+      const { previewId } = (await run("preview_edit", { songId, revision, operations: [op] })) as { previewId: string };
+      const { changes } = (await run("get_preview_details", { previewId })) as {
+        changes: [{ after: { slots: { pitch: number }[] } }];
+      };
+      return changes[0].after.slots.map((slot) => slot.pitch);
+    };
+    const fixed = high ? [118, 112, 118] : [60, 71, 60];
+    for (const track of ["lead", "harmony"]) {
+      if (high) {
+        await assert.rejects(previewPitches(track), (err) => err instanceof EditError && err.code === "INVALID_INPUT");
+      } else {
+        assert.deepEqual(await previewPitches(track), [60, 59, 60]);
+      }
+      assert.deepEqual(await previewPitches(track, "octave"), fixed);
+    }
+    assert.deepEqual(await previewPitches("bass"), fixed);
+  }
 });
