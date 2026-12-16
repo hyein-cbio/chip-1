@@ -1,5 +1,6 @@
 import os from "node:os";
 import path from "node:path";
+import { scrollIntoView, wheelOffset } from "tui";
 import type { AudioEngine } from "../audio/engine.ts";
 import type { ChipSynth, PlayMode } from "../audio/synth.ts";
 import type { Locale, Messages } from "../i18n/index.ts";
@@ -8,7 +9,7 @@ import { PITCH_ARROWS, type PitchMode, type PitchRelation } from "../model/notat
 import { type SongFileRevision, UndoStack } from "../model/project.ts";
 import { stripUnsafeText } from "../model/songSchema.ts";
 import { tripletsIn } from "../model/triplets.ts";
-import { getVisiblePitches, SCALE_MAP } from "../model/theory.ts";
+import { clamp, getVisiblePitches, SCALE_MAP } from "../model/theory.ts";
 import {
   DRUM_LANES,
   type ChannelId,
@@ -160,22 +161,16 @@ export function getChannelRows(state: AppState): number[] {
  * Keeps `cursorRow` clamped inside the visible viewport without disturbing `penRefMidi`.
  */
 export function scrollPianoRoll(state: AppState, deltaRows: number): boolean {
-  const allRows = getChannelRows(state);
-  if (allRows.length === 0) return false;
+  const totalRows = getChannelRows(state).length;
   const visibleRows = Math.max(1, state.pianoGridRows || 12);
-  const maxScroll = Math.max(0, allRows.length - visibleRows);
-  if (maxScroll === 0) return false;
+  if (totalRows <= visibleRows) return false;
 
-  const prev = Math.max(0, Math.min(maxScroll, state.scrollRow));
-  const next = Math.max(0, Math.min(maxScroll, prev + deltaRows));
+  const prev = wheelOffset(state.scrollRow, 0, visibleRows, totalRows);
+  const next = wheelOffset(prev, deltaRows, visibleRows, totalRows, 1);
   if (next === prev) return false;
 
   state.scrollRow = next;
-  if (state.cursorRow < next) {
-    state.cursorRow = next;
-  } else if (state.cursorRow >= next + visibleRows) {
-    state.cursorRow = next + visibleRows - 1;
-  }
+  state.cursorRow = clamp(state.cursorRow, next, next + visibleRows - 1);
   return true;
 }
 
@@ -229,13 +224,7 @@ export function focusChannelRegister(state: AppState, visibleRows?: number): voi
     }
   }
   state.cursorRow = bestIdx;
-  state.scrollRow = Math.max(
-    0,
-    Math.min(
-      Math.max(0, rows.length - effectiveVisible),
-      bestIdx - Math.floor(effectiveVisible / 2),
-    ),
-  );
+  state.scrollRow = scrollIntoView(bestIdx - Math.floor(effectiveVisible / 2), bestIdx, effectiveVisible, rows.length);
   if (visibleRows === undefined && state.pianoGridRows <= 0) {
     state.needsRegisterCenter = true;
   }

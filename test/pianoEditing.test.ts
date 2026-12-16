@@ -57,6 +57,43 @@ describe("Piano roll editing and pattern management", () => {
     assert.equal(getChannelRows(ctrl.state).includes(73), true);
   });
 
+  it("preserves wheel and page steps, cursor reveal, and scrollbar geometry", (t) => {
+    const ctrl = createChip1App({ initialSong: createBlankSong(), headlessAudio: true });
+    t.after(() => ctrl.dispose());
+    const { state } = ctrl;
+    const app = createTestApp({ ...ctrl.options, columns: 120, rows: 26 });
+    const offset = () => [state.scrollRow, state.cursorRow];
+    const scrollbar = () => {
+      const arrow = app.find("▲");
+      assert.ok(arrow);
+      return Array.from({ length: state.pianoGridRows }, (_, row) => app.cell(arrow.x, arrow.y + row).text).join("");
+    };
+    const initialPen = state.penRefMidi;
+    assert.deepEqual(offset(), [21, 28]);
+    assert.equal(scrollbar(), "▲││││┃┃┃│││││▼");
+    app.wheel(60, 12, "down");
+    assert.deepEqual(offset(), [22, 28]);
+    assert.equal(scrollbar(), "▲│││││┃┃┃││││▼");
+
+    app.press("ctrl+l");
+    assert.deepEqual(offset(), [41, 48]);
+    app.wheel(60, 12, "down");
+    assert.deepEqual(offset(), [43, 48]);
+    app.press("pagedown");
+    assert.deepEqual(offset(), [49, 49]);
+    const up = app.find("▲");
+    assert.ok(up);
+    app.click(up.x, up.y);
+    assert.deepEqual(offset(), [46, 49]);
+
+    app.resize(120, 15); // Cursor row no longer fits and must remain visible.
+    assert.deepEqual(offset(), [47, 49]);
+    assert.equal(scrollbar(), "▲┃▼");
+    assert.equal(state.penRefMidi, initialPen);
+    assert.equal(ctrl.isDirty(), false);
+    assert.equal(state.undo.canUndo, false);
+  });
+
   it("deletes a pattern slot, renumbers later patterns and removes every ORDER reference", (t) => {
     const song = createBlankSong();
     song.patterns[4].notes[0].push({ step: 0, pitch: 72, length: 2, velocity: 0.7 });

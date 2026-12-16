@@ -1,4 +1,4 @@
-import { drawBox, type Frame, type Key, paint, type Rect, text } from "tui";
+import { cellOfValue, drawBox, type Frame, type Key, paint, type Rect, scrollIntoView, text } from "tui";
 import { foldMidiToChipRange } from "../audio/chips.ts";
 import { PITCH_ARROWS, relativeMidi } from "../model/notation.ts";
 import { canMoveNote, findNoteAt, toggleNoteInPattern } from "../model/project.ts";
@@ -120,19 +120,9 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
   state.pianoGridRows = estGridRows;
   if (allRows.length > 0) {
     state.cursorRow = Math.max(0, Math.min(allRows.length - 1, state.cursorRow));
-    const estMaxScroll = Math.max(0, allRows.length - estGridRows);
-    if (state.needsRegisterCenter) {
-      state.needsRegisterCenter = false;
-      state.scrollRow = Math.max(
-        0,
-        Math.min(estMaxScroll, state.cursorRow - Math.floor(estGridRows / 2)),
-      );
-    } else if (state.cursorRow < state.scrollRow) {
-      state.scrollRow = state.cursorRow;
-    } else if (state.cursorRow >= state.scrollRow + estGridRows) {
-      state.scrollRow = state.cursorRow - estGridRows + 1;
-    }
-    state.scrollRow = Math.max(0, Math.min(estMaxScroll, state.scrollRow));
+    const offset = state.needsRegisterCenter ? state.cursorRow - Math.floor(estGridRows / 2) : state.scrollRow;
+    state.scrollRow = scrollIntoView(offset, state.cursorRow, estGridRows, allRows.length);
+    state.needsRegisterCenter = false;
   }
 
   const patchName = state.synth.describeChannelPatch(state.activeChannel);
@@ -222,12 +212,7 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
   if (allRows.length === 0) return;
   state.cursorRow = Math.max(0, Math.min(allRows.length - 1, state.cursorRow));
   const maxScroll = Math.max(0, allRows.length - gridRows);
-  if (state.cursorRow < state.scrollRow) {
-    state.scrollRow = state.cursorRow;
-  } else if (state.cursorRow >= state.scrollRow + gridRows) {
-    state.scrollRow = state.cursorRow - gridRows + 1;
-  }
-  state.scrollRow = Math.max(0, Math.min(maxScroll, state.scrollRow));
+  state.scrollRow = scrollIntoView(state.scrollRow, state.cursorRow, gridRows, allRows.length);
 
   const activeNotes = pattern.notes[state.activeChannel];
   const groups = tripletsIn(pattern, state.activeChannel);
@@ -582,10 +567,8 @@ export function drawPianoRoll(frame: Frame, rect: Rect, state: AppState): void {
     const trackLen = gridRows - 2;
     if (trackLen > 0) {
       const thumbLen = Math.max(1, Math.round((gridRows / allRows.length) * trackLen));
-      const thumbStart =
-        maxScroll > 0
-          ? Math.round((state.scrollRow / maxScroll) * Math.max(0, trackLen - thumbLen))
-          : 0;
+      // The thumb can start at any track cell where its full height still fits.
+      const thumbStart = cellOfValue(state.scrollRow, 0, maxScroll, trackLen - thumbLen + 1);
       for (let i = 0; i < trackLen; i++) {
         const isThumb = i >= thumbStart && i < thumbStart + thumbLen;
         text(frame, sbX, gridY + 1 + i, isThumb ? "┃" : "│", {
