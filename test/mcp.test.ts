@@ -194,6 +194,8 @@ it("serves typed MCP tools over stdio without importing the editor or audio engi
   const call = async (tool: string, args: object) => (await send("tools/call", { name: tool, arguments: args })).result;
   const init = await send("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } });
   assert.equal(init.result.serverInfo.name, "chip-1");
+  const manifest = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.equal(init.result.serverInfo.version, manifest.version);
   child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
   const listed = await send("tools/list", {});
   assert.deepEqual(listed.result.tools.map((tool: any) => tool.name).sort(), ["analyze_harmony", "commit_edit", "get_notes", "get_preview_details", "get_song_context", "play_preview", "preview_edit", "propose_accompaniment", "undo_edit"]);

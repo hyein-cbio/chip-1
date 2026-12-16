@@ -1,11 +1,13 @@
+import { createRequire } from "node:module";
 import { McpServer, type ServerContext, type StandardSchemaWithJSON } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { callEditor, REQUEST_LIMIT, toolFailure } from "./local.ts";
 import { tools, type ToolName } from "./tools.ts";
 
 export async function serveMcp(session: string): Promise<void> {
+  const { version } = createRequire(import.meta.url)("../../package.json") as { version: string };
   const server = new McpServer(
-    { name: "chip-1", version: "0.1.0" },
+    { name: "chip-1", version },
     {
       instructions:
         "Read get_song_context before editing. Bars refer to playback ORDER, not pattern slots. When the score selection has multiple " +

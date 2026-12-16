@@ -1,6 +1,6 @@
 {
   "name": "chip-1",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "CHIP-1 — Easy 8-bit chiptune TUI DAW built with vercel-labs/tui",
   "license": "AGPL-3.0-only",
   "author": "Hyein Cho and CHIP-1 contributors",
