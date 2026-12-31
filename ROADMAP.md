@@ -1,6 +1,51 @@
 # CHIP-1 roadmap
 
-Deferred items and follow-ups are proposals, not release commitments. Implemented work is noted separately.
+These proposals are not release commitments. See the [README](./README.md) for current features.
+
+## Next feature proposals
+
+1. **Per-channel WAV stems (CLI first).** Add `--export-stems <dir>` to render the full `ORDER` as `lead.wav`, `harmony.wav`, `bass.wav`, and `drums.wav` using the song's chip sounds. Give all four files the same start and length, including leading rests. Importing them at the same DAW position should put a bass that rests for the first bar on the downbeat of bar 2, even if the lead stem is muted or replaced.
+2. **Triplets in Web Score.** Show the three slots as one triplet group in the HTML score. In `s{1 0 3}`, show a rest in the middle slot and start the last note two thirds of a beat in. In `s{1&1 3}`, show the tie across the first two slots so the notation matches the single sustained attack in playback.
+3. **A–B playback loop.** Let the editor repeat an inclusive range such as playback bars 5–8 while the user edits. Address occurrences in `ORDER`, not pattern numbers: after bar 8, return to bar 5 even if its pattern is reused elsewhere. Keep the range in editor state; setting or clearing it must not change `ORDER`, mark the song dirty, or affect exports.
+
+## Three projects, one repository
+
+Keep three independently usable components in this repo. Start with a shared score model and `src/notation/` and `src/theory/` modules. Extract npm packages only when their APIs stabilize.
+
+- **Notation:** Parse and serialize the same compact score people type and agents edit. No editor or sound engine dependency.
+- **Theory and lint:** Analyze structured scores without audio, AI, or a finished notation parser. Start with CHIP-1 tracks as voices; consider MIDI and MusicXML adapters later.
+- **DAW:** Share editing, playback, and export operations across the terminal, desktop, CLI, and MCP. Keep the full manual workflow usable without AI.
+
+## CHIP-1 Notation
+
+- **Basic melody:** One ASCII byte per attribute, two per note given a key and starting octave. In `pitch: 1616717535` and `rhythm: Aqaaqqqqaa`, matching indices describe the same event. Keep `0` for rests, `%` for raised degree 5, and uppercase for dotted values (`Shift+A` → `A`, not `a.`). Validate event counts and bar fit; allow independent pitch or rhythm replacement.
+- **Lossless extensions:** Specify accidentals, octave anchors, direction, ties, and triplets separately from the fixed-width core. Preserve spelling as well as sounding pitch (C♯ ≠ D♭). Test score → text → score, including `7 → 3` in E♭ major: D5 can lead to G5 or G4. Changing only that octave must leave every other note intact.
+- **Motif operations:** Support copy, delay, chromatic vs. diatonic transposition, inversion, retrograde, augmentation, and diminution. Test canon and fugue entries by copying a subject to CH2 a perfect fourth higher and two beats later. Check range and collisions; preserve CH1 and the original rhythm.
+
+### Source maps and Markdown scores
+
+- **Map both ways:** During parsing, link each note or rest to its pitch and rhythm source ranges. Selecting either range, a score symbol, or a piano-roll note should highlight the others. Use the same mapping for lint diagnostics and revision-scoped MCP references. Test accidentals, ties, triplet slots, and repeated `ORDER` entries.
+- **Markdown preview:** Prototype fenced `chip1` blocks with key, tempo, and two-pass notation. Keep the rendered score visible while typing, highlight the cursor or selection, and audition the block locally. Reuse the notation library across editor plugins.
+- **Reference:** [Fresh PR #3990](https://github.com/sinelaw/fresh/pull/3990) tracks ABC source ranges through LilyPond conversion. If print-quality export warrants LilyPond, benchmark a persistent renderer against cold starts. Report unsupported notation rather than silently skipping it.
+
+### Formal verification
+
+**The selection of proof obligations is itself a design decision.**
+
+Formal verification is reserved for properties that define the essential guarantees of the notation and its lossless transformations. We do not pursue proof coverage as a metric.
+
+## Reuse existing score and analysis libraries first
+
+- **Score interchange:** Keep `Song` as the editing model. Before building a new intermediate representation or converters, prototype a headless adapter to [@webmusic/score](https://github.com/koperative-lab/WebMusic) for MIDI, MusicXML, and ABC. Track [MNX](https://mnx.formats.music/docs/) as an interchange option. Keep input intent, pattern identity, `ORDER`, and chip settings in CHIP-1 when a format cannot express them.
+- **Conversion contract:** Version the grammar and pitch/rhythm semantics independently of the TypeScript implementation. Test round trips at three levels: original text, written notation, and sounding events. Include enharmonic spellings, exact fractional timing, ties, triplets, and repeated patterns. Report losses or reject them in strict mode; never silently round or drop notes.
+- **Adoption gate:** Verify published versions on headless Node.js, licensing and notices, bundle size, and performance on 128 bars. Keep vendor types behind adapters and implement only the gaps that matter to CHIP-1.
+
+## TypeScript music theory and lint
+
+- **Analysis engine:** Evaluate [libcantus](https://github.com/libraz/libcantus) for harmony, part-writing, and counterpoint before porting algorithms. Compare against hand-written expectations and [music21](https://music21.org/) fixtures offline; document differences in rule definitions. Keep Python out of the runtime. Consider [music21j](https://github.com/cuthbertLab/music21j) and [Tonal](https://github.com/tonaljs/tonal) for gaps.
+- **Analysis:** Build from spelled pitches, intervals, scales, and exact durations to key detection, chords, inversions, Roman numerals, and voice leading. Align simultaneous voices across unequal rhythms, rests, ties, triplets, and `ORDER` boundaries. Report uncertain harmonic interpretations as such.
+- **Diagnostics:** Reuse structural checks for invalid timing, overlaps, and chip ranges. Add opt-in style profiles for parallel or hidden fifths/octaves, crossing, spacing, doubling, leaps, and unresolved leading tones or sevenths. Distinguish observations from violations: C5–B4–C5 in E♭ major can be a chromatic neighbor. Explain and suggest; never auto-correct musical choices.
+- **Interfaces:** Share rule IDs, severity, bar/beat, voices, and note references across a proposed `chip-1 check`, editor highlights, and MCP `lint_score`. Let agents check and revise a preview before approval. Later report motif similarity, contour, density, rhythmic independence, and harmonic rhythm separately from lint.
 
 ## Deferred sound engines
 
@@ -47,119 +92,49 @@ Use [Walzer][walzer] as a reference for expanding CHIP-1 beyond chip voices whil
 - **Browser / Electron:** Evaluate [Web MIDI (`navigator.requestMIDIAccess()`)](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/requestMIDIAccess) in the trusted renderer. No separate MIDI window is needed, but the API requires a supported browser environment, a secure context, and user permission. CHIP-1 currently denies renderer permission requests; grant only the needed MIDI permission to the trusted app origin, without SysEx by default. Do not assume headless browser access works on every target.
 - **Vercel TUI `scriptc`:** Compatibility with these Node native add-ons is unverified. Keep the MIDI adapter separate from the editor and test it in a native build before promising support; consider a small MIDI helper process if direct loading does not work.
 
-## Vercel TUI upgrade and UI simplification
+## Terminal editor follow-ups
 
-**Status: implementation complete for the original scope.** This covers the `0.4.1` upgrade, Swing slider, ghost-note switch, channel tabs, Open Song tree, and shared shortcut keymap.
-
-### Implemented
-
-- Upgraded `tui` from `0.2.1` to [`0.4.1`][tui-041] in the manifest and lockfile. Replaced hand-drawn buttons and click regions in the toolbar, mixer, arranger, and score ribbon with TUI `Button`. Mixer mute, solo, and ghost-note controls and the toolbar scale lock now use TUI `Switch`. The [shared adapters](./src/ui/controls.ts) preserve CHIP-1's labels and colors without taking keyboard focus away from the score editor.
-- Kept custom handling for piano-roll hit mapping, note dragging, score-token selection, right-click actions on durations and arranger slots, and the piano roll's pitch scrollbar. The MCP review dialog handles Ctrl+C as a decline without quitting the editor.
-- Replaced the Swing cycle button with a `Slider` that snaps to 0%, 4%, 8%, 14%, or 20% on pointer input. Loading or drawing a song preserves its saved swing, even between or beyond these stops. The mixer channel headers are now vertical `Tabs`, with all four meters kept visible. `Tab`/`Shift+Tab`, `F1`–`F4`, and score-editor arrows keep their existing roles.
-- The Open Song `Tree` groups built-in presets and saved songs. Moving the highlight or folding a group doesn't load a song; selecting a leaf uses the existing unsaved-changes prompt. Common Ctrl bindings now use `createKeymap` and supply their labels to the localized Help dialog. Pitch, Rhythm, Repitch, and Grid input still have their own rules.
-
-### Verification
-
-- [x] Automated tests (138 passed), TypeScript checks, CLI and desktop renderer builds, and npm packaging dry run.
-- [x] Node CLI smoke test in a PTY: raw keyboard and mouse input, terminal resize, channel selection, Swing, and quitting without saving.
-- [x] Packaged macOS arm64 GUI smoke test: keyboard input, score and piano-roll clicks, and selection after resize.
-- [ ] Verify terminal suspend/resume and input capture after resume where job control is supported.
-
-### Optional follow-ups (outside the completed scope)
-
-- Evaluate a BPM slider without changing tempo shortcuts. An editable volume control remains a separate feature; the mixer percentage is read-only.
-- Consider `drawHelp` for one-line hints and adaptive `split`/`align` for dialogs. Keep the full Help dialog, confirmation defaults, and the score editor's drag and right-click interactions.
-- Keep `scriptc` compatibility a separate evaluation. Use the [TUI component reference][tui-components] and [`createTestApp`][tui-testing] for future changes.
-
-Keep `tui/agent` optional and limited to UI inspection or smoke tests. The [CHIP-1 MCP song tools](#mcp-editing) still own revision checks, previews, approval, and Undo.
-
-[tui-041]: https://github.com/vercel-labs/tui/releases/tag/v0.4.1
-[tui-components]: https://tui-sdk.dev/docs/reference/components
-[tui-testing]: https://tui-sdk.dev/docs/guides/testing
+- Reserve single keys for frequent edits. Use a searchable command palette and a conductor table (bar, meter, tempo, key) for occasional changes. Prefer numeric events in the TUI; leave detailed waveform, automation curve, and engraving work to graphical views.
+- Verify terminal suspend/resume and keyboard and mouse input after resume where job control is supported.
+- Evaluate a BPM slider without changing tempo shortcuts. Editable channel volume is a separate feature.
+- Try `drawHelp` for one-line hints and adaptive `split`/`align` for dialogs. Preserve the full Help dialog, confirmation defaults, drag gestures, and right-click actions.
+- Evaluate `scriptc` separately. Keep `tui/agent` optional and limited to UI inspection and smoke tests; use [MCP](#mcp-editing) for song edits.
 
 ## Triplet notation
 
-**Implemented:** Two-pass entry, slot editing, version 2 JSON, live playback, WAV and MIDI export, and MCP preview, approval, and Undo. See the [specification and test results (Korean)](./docs/chip-1-triplet-notation-and-mcp-spec.md).
-
-**Remaining:** Support triplets in MML and Web Score. Both currently reject unsupported operations rather than dropping groups or rounding them to the beat grid.
-
-## DAW handoff: MIDI export
-
-**Implemented:** `F6`, `[MIDI]`, and `--export-midi <path>` export the complete playback order as Type 1 `.mid`: one tempo/meter track and four note tracks. MIDI preserves score timing (including swing and triplets), ties, pitches, and velocities, but not chip audio or mixer state. Use WAV to carry the rendered sound into a DAW.
+Add lossless triplet support to MML and [Web Score](#next-feature-proposals). Preserve rests, ties, and exact timing as defined in the [triplet specification (Korean)](./docs/chip-1-triplet-notation-and-mcp-spec.md).
 
 ## Long-term score model: key, meter, and tempo
 
 Extend the score model beyond the current `rootNote`, `scale`, and `bpm` fields. This is a separate long-term goal, not a prerequisite for triplet support.
 
-- **Meter:** Represent a time signature as a numerator and denominator. Keep four steps per quarter note: a 4/4 bar has 16 steps, while a 3/4 bar has 12. Consider recording mid-song meter and key changes at the playback bars where they take effect.
+- **Resolution first:** Separate score time from the default four grid cells per quarter. Evaluate 48 ticks per quarter for exact 32nds, dotted 16ths/32nds, and triplets. Zoom into beats and flag hidden subdivisions. Test rhythm-mode `w/W` vs. `z/Z` without breaking pitch direction or `Ctrl+W`.
+- **Meter:** Start with song-wide numerator, denominator, and beat grouping (3/4 vs. 6/8). Then support mid-song meter and key changes. Evaluate pattern-owned meter vs. playback-bar overrides; define how reused patterns fit shorter bars without silently truncating notes.
+- **Tempo map:** Anchor changes to `ORDER` occurrences so repeats can differ. Define insertion/deletion behavior and verify seeking, loops, MCP, and exports. Start at bar boundaries; defer ramps and within-bar changes. Keep live game tempo controls separate.
 - **Tempo:** Store the beat unit alongside BPM. For example, in 6/8, dotted-quarter = 60 and eighth = 180 describe the same playback speed. Changing tempo should recompute playback timing without changing score positions or note values.
 - **Key and scale degrees:** Distinguish changing the key or scale from transposing notes or preserving their entered scale degrees. A degree `3` entered in C major is stored as MIDI E today. If the scale changes to C minor, decide separately whether an explicit degree-preserving edit should turn that note into E-flat and what metadata it would require. A metadata change alone should not silently rewrite pitches.
 - **Compatibility:** Existing songs should keep their current 4/4 and quarter-note BPM interpretation, with no timing or pitch changes when opened under a future schema.
 
 ## MCP editing
 
-The running editor owns the song, including unsaved changes and undo history. On macOS and Linux, an opt-in local stdio MCP bridge connects to the explicitly named TUI or desktop session. The song tools do not simulate key presses. See [README](./README.md#mcp-editing-macos-and-linux) for setup.
+- Add Windows local transport with the same user isolation as macOS and Linux.
+- Support chord changes within a bar and explicit passing-tone preferences.
 
-### Read, preview, and apply
+### Collaborative composition proposals
 
-| Tool | Behavior |
-| --- | --- |
-| `get_song_context` | Return song and revision IDs, key, tempo, chip, tracks, playback order, the cursor, and the selected score note or triplet slot. Request `{"include":["engines"]}` for chip metadata and playable MIDI ranges by track. |
-| `get_notes` | Read notes and triplet groups in a bounded bar range, with score positions and revision-scoped references. |
-| `preview_edit` | Stage arrangement, note, triplet, tempo, or chip edits. Return a preview ID, affected bars, ORDER before/after when changed, and warnings without changing the song. |
-| `get_preview_details` | Read exact note and triplet changes, including affected repeat occurrences and ORDER. Use `offset` and `limit` (1–128), follow `nextOffset`, and optionally filter by `bar`. |
-| `play_preview` | Audition the original or proposed version of this exact preview in the editor. Appended bars are silent in the original apart from any preceding sound that carries over. |
-| `commit_edit` | Require the proposed version of this preview to have started playing, then ask for approval in the editor. Reject a stale preview; make the entire edit one Undo step and do not auto-save. |
-| `undo_edit` | Revert the expected last edit; report a conflict rather than undoing a newer user edit. |
+- Offer a session-only connection and consider `chip-1 --mcp` as shorthand for `studio`. Extend relative pitch input with compact pitch/rhythm strings, explicit key changes, and phrase transforms. Let the engine resolve timing and pitches. Support edits from the selected note and protect parts the user wants unchanged.
+- Compare batch composition, continuation with ghost notes (accept, dismiss, alternate, audition), and local note-by-note playback of a staged phrase. Avoid one MCP request per note. For whole songs, validate across batches and aim for one review, approval, and undo.
 
-### Arrange playback bars
+### Current tool contracts
 
-- In `preview_edit.operations`, `{"type":"append_empty_bars","count":3}` turns Blank Canvas’s one scheduled bar into four. It uses unused empty pattern slots before creating new ones and never overwrites notes.
-- `{"type":"repeat_bar","bar":2,"count":2}` appends two references to the pattern at playback bar 2. These are repeats, not independent copies. ORDER and pattern slots each have a limit of 128.
-- Later operations can use the appended bars with `replace_notes` or `transpose_notes`. By contrast, `edit_note` resolves positions and note references against the base revision, not against notes newly added by the batch.
+See the [README](./README.md#mcp-editing-macos-and-linux) for setup and relative pitch entry, and the [tool schemas](./src/mcp/tools.ts) for exact inputs.
 
-### Batch note edits: `preview_edit`
+- **Read:** `get_song_context` and `get_notes` return revision-scoped references. Bars are 1-based positions in playback order, not pattern numbers.
+- **Stage:** `preview_edit` batches note, triplet, arrangement, tempo, and chip changes. A repeated pattern is copied for the targeted occurrence unless `repeat` is `all_repeats`. Note references target the base revision.
+- **Accompany:** `analyze_harmony` suggests chords. `propose_accompaniment` stages harmony or bass from inferred or supplied chords without changing the lead or drums.
+- **Review:** Inspect changes with `get_preview_details` and audition with `play_preview`. `commit_edit` requires proposed playback and user approval. Stale or rejected previews leave the song unchanged. One `undo_edit` reverses an accepted batch. Saving remains explicit.
 
-Example request: “In bar 4, change the lead note on beat 2 to G5 and make it an eighth note.” Use one `edit_note` operation or batch several in one preview:
+## Demos and playback SDK
 
-```json
-{
-  "songId": "cadf5850-169d-4a7e-8992-0f73098743f3",
-  "revision": 17,
-  "operations": [
-    {
-      "type": "edit_note",
-      "position": { "bar": 4, "beat": 2, "substep": 0, "track": "lead" },
-      "set": { "pitchMidi": 79, "lengthSteps": 2 }
-    }
-  ]
-}
-```
-
-- `bar` is 1-based in playback order, not a pattern number. A quarter-note beat is 1-based within a bar; `substep` is 0–3 within that beat. The example targets the note **starting** there. Alternatively, use a `noteRef` returned by `get_notes` or `get_song_context` at the same revision. Get the actual `songId` and `revision` from `get_song_context`. For a repeated selection, choose from `selectedNote.candidates` explicitly. A selection on a pattern outside ORDER has no editable playback reference.
-- Set either field independently. Keep the onset, velocity, and other notes unchanged by default. If only a held note crosses the requested position, return its onset; do not guess that it is the target. Report collisions rather than silently shifting or shortening neighboring notes.
-- A reused pattern is copied for just the targeted occurrence by default. Use `"repeat":"all_repeats"` to edit the shared pattern explicitly. Earlier operations cannot redirect a note reference to a different note; if a lane replacement removes the target, the batch is rejected.
-- Inspect the full change list through `get_preview_details` or expand each changed bar in the approval dialog. Both read the same staged preview used for A/B audition and commit.
-
-### Add a musical part: `analyze_harmony` and `propose_accompaniment`
-
-Example request: “Add bass to bars 5–8. Make it sound like a tense 16-bit boss theme, leave space for the lead, and resolve at the end.”
-
-1. `analyze_harmony` uses the key, lead, and bass in that range. It returns ranked chord candidates with harmonic function and uncertainty.
-2. The calling agent interprets the natural-language style prompt and passes an optional `chords` plan (one chord per bar) plus typed preferences to `propose_accompaniment`. An explicit plan takes precedence over inference. The preferences include `part` (`harmony`, `bass`, or `both`), bar range, register, density, groove, and cadence. For example, it can request a restrained pedal bass and a final dominant-to-tonic cadence. No model call or credential is required inside CHIP-1 for the initial design.
-3. The tool returns a staged preview with the chord plan, proposed notes, warnings, and affected tracks. Harmony is a monophonic counterline or arpeggio, not stacked chords; bass favors chord tones on strong beats. Preserve the lead and drums. Fill empty target space by default; replacing an existing part requires explicit scope and approval.
-
-### Vercel TUI integration
-
-[`tui/agent`](https://tui-sdk.dev/docs/guides/agents) exposes a running TUI's visible component state and terminal text through `snapshot`, and drives component actions and keys through `act`. That layer is useful for UI smoke tests and optional UI inspection. It is not a song API: it does not provide note selectors, musical rules, revision checks, or atomic editing. Use CHIP-1's own typed MCP tools for song edits and keep generic TUI control separate and opt-in.
-
-### Follow-ups
-
-- Windows local transport with equivalent user isolation.
-- Chord changes within a bar and explicit passing-tone preferences.
-
-### Acceptance checks
-
-- Changing a pitch leaves the rhythm intact; changing a length leaves the pitch and start intact. A bar edit on one occurrence of a reused pattern does not alter the others.
-- A prompt-guided accompaniment can be auditioned without mutating the song or touching the lead and drums. A rejected or stale preview leaves the song and undo history unchanged.
-- An accepted edit redraws the open editor, marks it dirty, and can be reversed with one Undo. No song file is written without an explicit save.
+- **Two integration tests:** Use the *Rainbow Tylenol* transcription workflow to test rhythm reuse, accidentals, octave correction, and 32nds. Separately, record a short split-screen demo: one prompt → original four-channel looping theme → audition and approve → solo tracks → move one note by hand → rewrite only the bass. Verify the human edit survives. Label sped-up waits; try a three-voice fugue next.
+- **Editable output:** Demonstrate the difference from generated audio with a readable score diff, local playback, and MIDI/WAV export. Compare with [Walzer][walzer] for embedding: explore a JavaScript SDK for composing, playing, and rendering the same score in browsers and games, then adaptive layers and mixing.
